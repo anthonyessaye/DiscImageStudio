@@ -148,11 +148,9 @@ struct ProjectSettingsSheet: View {
                     LabeledContent("Sectors") {
                         TextField("", text: $sectorsText).labelsHidden().multilineTextAlignment(.trailing)
                     }
-                    if family == .dvd {
-                        NumberField(title: "Pitch, linear term", value: $geometry.pitchLinear)
-                        NumberField(title: "Pitch, quadratic term", value: $geometry.pitchQuadratic)
-                        NumberField(title: "Pitch, cubic term", value: $geometry.pitchCubic)
-                    }
+                    NumberField(title: "Pitch, linear term", value: $geometry.pitchLinear)
+                    NumberField(title: "Pitch, quadratic term", value: $geometry.pitchQuadratic)
+                    NumberField(title: "Pitch, cubic term", value: $geometry.pitchCubic)
                     if family == .bd {
                         Toggle("Swap 3T/6T assignment", isOn: $invert)
                     }

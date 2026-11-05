@@ -19,11 +19,6 @@ internal static partial class GuiBridge
 {
     private const string Prefix = "gui-";
     private const double PhysicalHoleRadiusMm = 7.5;
-    private const int RectifiedPhotoSize = 1400;
-
-    // Same acceptance rule the Windows calibration page applies before a candidate can be used.
-    private const double MaxAcceptedRmsMm = 0.35;
-    private const double MaxAcceptedPointErrorMm = 0.8;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -66,6 +61,7 @@ internal static partial class GuiBridge
                 "gui-calibration-render" => CalibrationRender(options, cancellation.Token),
                 "gui-calibration-generate" => CalibrationGenerate(options, cancellation.Token),
                 "gui-calibration-fit" => CalibrationFit(options, cancellation.Token),
+                "gui-calibration-rings" => CalibrationRings(options, cancellation.Token),
                 "gui-photo-rectify" => PhotoRectify(options, cancellation.Token),
                 _ => throw new ArgumentException($"Unknown command '{args[0]}'."),
             };
@@ -112,7 +108,7 @@ internal static partial class GuiBridge
             case "cd":
             {
                 CdDataLayoutPlan plan = CdDataImageGenerator.PrepareLayout(dataDirectory,
-                    new CdDiscParameters(options.Double("r0"), options.Double("r1"), options.Long("sectors")),
+                    CdDisc(options, "r0", "r1", "pitch"),
                     label ?? "CD_IMAGE", outer);
                 return new { start = (long)plan.DrawingStartLba, end = (long)plan.DrawingEndLbaExclusive };
             }
@@ -124,7 +120,7 @@ internal static partial class GuiBridge
             }
             case "bd":
             {
-                BluRayIsoPlan plan = BluRayIsoGenerator.PrepareDrawing(BluRayDisc(options, "r0", "r1"), dataDirectory,
+                BluRayIsoPlan plan = BluRayIsoGenerator.PrepareDrawing(BluRayDisc(options, "r0", "r1", "pitch"), dataDirectory,
                     label ?? "BD_IMAGE", filesAtOuterRing: outer);
                 return new { start = (long)plan.DrawingStartSector, end = (long)plan.DrawingEndSectorExclusive };
             }
@@ -141,17 +137,17 @@ internal static partial class GuiBridge
         int size = options.Int("size");
         if (mode == "projection")
         {
-            BluRayDiscParameters disc = BluRayDisc(options, "r0", "r1");
+            BluRayDiscParameters disc = BluRayDisc(options, "r0", "r1", "pitch");
             BluRayPreviewRenderer.RenderProjection(input, output, disc, size, options.Bool("invert"), Tone(options), token);
             return new { output, drawingStart = 0L, drawingEnd = (long)disc.TotalSectors, hasSidecar = false, hasFileRegion = false };
         }
 
-        BluRayDiscParameters actual = BluRayDisc(options, "actual-r0", "actual-r1");
+        BluRayDiscParameters actual = BluRayDisc(options, "actual-r0", "actual-r1", "actual-pitch");
         switch (mode)
         {
             case "calibration":
             {
-                BluRayDiscParameters generated = BluRayDisc(options, "r0", "r1");
+                BluRayDiscParameters generated = BluRayDisc(options, "r0", "r1", "pitch");
                 uint start = (uint)options.Long("drawing-start", 0);
                 uint end = (uint)options.Long("drawing-end", generated.TotalSectors);
                 BluRayPreviewRenderer.RenderCalibration(input, output, generated, actual, start, end, size,
@@ -197,6 +193,9 @@ internal static partial class GuiBridge
                         innerRadiusMm = data?.Parameters.InnerRadiusMm,
                         outerRadiusMm = data?.Parameters.OuterRadiusMm,
                         sectors = data?.Parameters.Sectors,
+                        pitchLinear = data?.Parameters.PitchLinear,
+                        pitchQuadratic = data?.Parameters.PitchQuadratic,
+                        pitchCubic = data?.Parameters.PitchCubic,
                         drawingStart = (long?)data?.DrawingStartLba,
                         drawingEnd = (long?)data?.DrawingEndLbaExclusive,
                         hasFileRegion = data is not null,
@@ -209,6 +208,9 @@ internal static partial class GuiBridge
                     innerRadiusMm = track?.InnerRadiusMm,
                     outerRadiusMm = track?.OuterRadiusMm,
                     sectors = track?.Sectors,
+                    pitchLinear = track?.PitchLinear,
+                    pitchQuadratic = track?.PitchQuadratic,
+                    pitchCubic = track?.PitchCubic,
                     interleaved = track?.Interleaved,
                     hasFileRegion = false,
                 };
@@ -232,6 +234,12 @@ internal static partial class GuiBridge
                 return new
                 {
                     hasSidecar = bd is not null,
+                    innerRadiusMm = bd?.InnerRadiusMm,
+                    outerRadiusMm = bd?.OuterRadiusMm,
+                    sectors = (long?)bd?.TotalSectors,
+                    pitchLinear = bd?.PitchLinear,
+                    pitchQuadratic = bd?.PitchQuadratic,
+                    pitchCubic = bd?.PitchCubic,
                     drawingStart = (long?)bd?.DrawingStartSector,
                     drawingEnd = (long?)bd?.DrawingEndSectorExclusive,
                     hasFileRegion = bd?.UdfTimestamp is not null,
@@ -268,7 +276,10 @@ internal static partial class GuiBridge
             "cd" => document with
             {
                 CdPresets = [.. document.CdPresets.Where(p => p.Id != id),
-                    new CdDiscPresetDefinition(id, name, description, options.Long("sectors"), inner, outer)],
+                    new CdDiscPresetDefinition(id, name, description, options.Long("sectors"), inner, outer,
+                        PitchLinear: options.Double("pitch-linear", 0),
+                        PitchQuadratic: options.Double("pitch-quadratic", 0),
+                        PitchCubic: options.Double("pitch-cubic", 0))],
             },
             "dvd" => document with
             {
@@ -282,7 +293,10 @@ internal static partial class GuiBridge
             {
                 BluRayPresets = [.. (document.BluRayPresets ?? []).Where(p => p.Id != id),
                     new BluRayDiscPresetDefinition(id, name, description, (uint)options.Long("sectors"), inner, outer,
-                        options.Bool("invert"))],
+                        options.Bool("invert"),
+                        PitchLinear: options.Double("pitch-linear", 0),
+                        PitchQuadratic: options.Double("pitch-quadratic", 0),
+                        PitchCubic: options.Double("pitch-cubic", 0))],
             },
             _ => throw new ArgumentException($"Unknown disc family '{family}'."),
         };
@@ -307,8 +321,7 @@ internal static partial class GuiBridge
         {
             case "cd":
             {
-                CdDiscParameters disc = new(inner, outer, options.Long("sectors"));
-                disc.Validate();
+                CdDiscParameters disc = CdDisc(options, "actual-r0", "actual-r1", "actual-pitch");
                 drawingInner = disc.RadiusFromByte((long)start * CdDiscParameters.BytesPerSector);
                 drawingOuter = disc.RadiusFromByte((long)end * CdDiscParameters.BytesPerSector);
                 cdImageOuter = disc.ImageOuterRadiusMm;
@@ -328,7 +341,7 @@ internal static partial class GuiBridge
             }
             case "bd":
             {
-                BluRayDiscParameters disc = BluRayDisc(options, "actual-r0", "actual-r1");
+                BluRayDiscParameters disc = BluRayDisc(options, "actual-r0", "actual-r1", "actual-pitch");
                 BluRayTrackGeometry geometry = new(disc);
                 drawingInner = geometry.AtSector(start).RadiusMm;
                 drawingOuter = geometry.AtSector(end).RadiusMm;
@@ -374,7 +387,8 @@ internal static partial class GuiBridge
         CalibrationParameters parameters = family switch
         {
             "cd" => new(CalibrationDiscKind.Cd, options.Double("r0"), options.Double("r1"), options.Long("sectors"),
-                CdDiscParameters.StandardLinearVelocityMmPerSecond),
+                CdDiscParameters.StandardLinearVelocityMmPerSecond,
+                options.Double("pitch-linear", 0), options.Double("pitch-quadratic", 0), options.Double("pitch-cubic", 0)),
             "dvd" => new(CalibrationDiscKind.Dvd, options.Double("r0"), options.Double("r1"), options.Long("sectors"),
                 DvdStreamingOptions.StandardChannelBitLengthNm,
                 options.Double("pitch-linear", 0), options.Double("pitch-quadratic", 0), options.Double("pitch-cubic", 0)),
@@ -382,8 +396,13 @@ internal static partial class GuiBridge
             _ => throw new ArgumentException($"Unknown disc family '{family}'."),
         };
         ValidateOutput(parameters);
-        CalibrationTarget target = CalibrationTarget.Create(parameters);
-        CalibrationSession session = new(target, [], new(), options.Bool("cd-interleave", true));
+        CalibrationArtwork artwork = StageArtwork(options.Optional("stage"), parameters);
+        CalibrationTarget target = CalibrationTarget.Create(parameters, artwork: artwork);
+        // The same starting search the Windows page gives each stage's new target.
+        CalibrationFitOptions fitOptions = artwork == CalibrationArtwork.WavyBoundary
+            ? new(RadiusRangeMm: .01, AutoRange: false)
+            : new();
+        CalibrationSession session = new(target, [], fitOptions, options.Bool("cd-interleave", true));
         string sessionPath = Path.GetFullPath(options.Require("session"));
         CalibrationSessionJson.Save(sessionPath, session);
         return Describe(session, sessionPath);
@@ -391,9 +410,10 @@ internal static partial class GuiBridge
 
     private static CalibrationParameters BluRayCalibrationParameters(Options options)
     {
-        BluRayDiscParameters disc = BluRayDisc(options, "r0", "r1");
+        BluRayDiscParameters disc = BluRayDisc(options, "r0", "r1", "pitch");
         return new(CalibrationDiscKind.BluRay, disc.InnerRadiusMm, disc.OuterRadiusMm, disc.TotalSectors,
             BluRayDiscParameters.ChannelBitLengthNm,
+            disc.PitchLinear, disc.PitchQuadratic, disc.PitchCubic,
             BluRayInvertMapping: options.Bool("invert"),
             DrawingStartSector: 0,
             DrawingEndSectorExclusive: disc.TotalSectors);
@@ -402,26 +422,56 @@ internal static partial class GuiBridge
     private static void ValidateOutput(CalibrationParameters p)
     {
         p.Validate();
-        if (p.Kind == CalibrationDiscKind.Dvd)
-            new DvdStreamingOptions(checked((uint)p.Sectors), p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
-                PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic).Validate();
-        else if (p.Kind == CalibrationDiscKind.Cd)
-            new CdDiscParameters(p.InnerRadiusMm, p.OuterRadiusMm, p.Sectors, p.LinearDensity).Validate();
+        switch (p.Kind)
+        {
+            case CalibrationDiscKind.BluRay:
+                BluRayParameters(p);
+                break;
+            case CalibrationDiscKind.Dvd:
+                DvdOptions(p).Validate();
+                break;
+            default:
+                new CdDiscParameters(p.InnerRadiusMm, p.OuterRadiusMm, p.Sectors, p.LinearDensity,
+                    PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic).Validate();
+                break;
+        }
     }
+
+    private static BluRayDiscParameters BluRayParameters(CalibrationParameters p)
+    {
+        BluRayDiscParameters disc = new(checked((uint)p.Sectors), 1, p.InnerRadiusMm, p.OuterRadiusMm,
+            PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic);
+        disc.Validate();
+        return disc;
+    }
+
+    private static DvdStreamingOptions DvdOptions(CalibrationParameters p) => new(checked((uint)p.Sectors),
+        p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
+        PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic);
 
     private static object CalibrationInfo(Options options)
     {
         string path = Path.GetFullPath(options.Require("session"));
-        return Describe(CalibrationSessionJson.Load(path), path);
+        CalibrationSession session = CalibrationSessionJson.Load(path);
+        ValidateOutput(session.Target.Parameters);
+        return Describe(session, path);
     }
 
     private static object Describe(CalibrationSession session, string path)
     {
-        CalibrationParameters p = session.Target.Parameters;
+        CalibrationTarget target = session.Target;
+        CalibrationParameters p = target.Parameters;
         return new
         {
             sessionPath = path,
-            id = session.Target.Id,
+            id = target.Id,
+            schemaVersion = target.SchemaVersion,
+            artwork = target.Artwork.ToString(),
+            stage = StageOf(session),
+            hasBoundaryPattern = target.HasBoundaryPattern,
+            hasWideBands = target.HasWideAddressBands,
+            hasAngleSweep = target.HasAngleSweep,
+            bandEdges = BandEdges(target),
             parameters = p,
             canvasOuterRadiusMm = Math.Max(CalibrationReferencePattern.CanvasRadiusMm, p.OuterRadiusMm),
             cdInterleave = session.CdInterleave,
@@ -430,7 +480,7 @@ internal static partial class GuiBridge
         };
     }
 
-    /// <summary>Stores the Mac app's photo, boundary and trace state in the session. The
+    /// <summary>Stores the Mac app's photo, boundary and measurements in the session. The
     /// session's Validate decides whether it is acceptable, as it does on Windows.</summary>
     private static object CalibrationSave(Options options)
     {
@@ -440,7 +490,7 @@ internal static partial class GuiBridge
             ?? throw new ArgumentException("The save request is empty.");
         CalibrationSession updated = session with
         {
-            Photo = request.Photo,
+            Photo = KeepWindowsMeasurements(session, request.Photo),
             FitOptions = FitOptions(session, request.RadiusRangeMm, request.AutoRange, request.FitDvdPitch),
         };
         string destination = options.Optional("output") is { } output ? Path.GetFullPath(output) : path;
@@ -448,46 +498,59 @@ internal static partial class GuiBridge
         return new { sessionPath = destination };
     }
 
+    /// <summary>Boundary-stage targets keep the shape they were generated with and search a
+    /// fixed box, so neither a pitch fit nor a wider search applies to them.</summary>
     private static CalibrationFitOptions FitOptions(CalibrationSession session, double range, bool auto, bool fitPitch)
-        => (session.FitOptions ?? new()) with
+    {
+        CalibrationTarget target = session.Target;
+        return (session.FitOptions ?? new()) with
         {
-            SearchCenter = session.FitOptions?.SearchCenter ?? session.Target.Parameters,
+            SearchCenter = session.FitOptions?.SearchCenter ?? target.Parameters,
             RadiusRangeMm = range,
-            FitDvdPitch = fitPitch,
+            FitDvdPitch = fitPitch && !target.HasSingleRadialLine && !target.HasBoundaryPattern,
             AdaptiveRobustScale = true,
-            AutoRange = auto,
+            AutoRange = !target.HasBoundaryPattern && auto,
         };
+    }
 
-    /// <summary>Renders the target as it should look on the disc, or with --encoding the
-    /// source picture a burner would be given.</summary>
+    /// <summary>Renders the target as it should look on the disc, or on a disc with the given
+    /// --actual-* geometry. With --encoding, it writes what Export gives on Windows instead.</summary>
     private static object CalibrationRender(Options options, CancellationToken token)
     {
-        CalibrationTarget target = CalibrationSessionJson.Load(options.Require("session")).Target;
+        CalibrationSession session = CalibrationSessionJson.Load(options.Require("session"));
+        CalibrationTarget target = session.Target;
         string output = Path.GetFullPath(options.Require("output"));
         ParallelOptions parallel = new() { CancellationToken = token };
+        double defaultCanvas = Math.Max(CalibrationReferencePattern.CanvasRadiusMm, target.Parameters.OuterRadiusMm);
         if (options.Bool("encoding"))
         {
-            int encodingSize = CalibrationReferencePattern.PixelSize;
-            byte[] encoding = CalibrationReferencePattern.ReadGrayPixels();
-            CalibrationParameters parameters = target.Parameters;
-            double inner2 = target.DrawingInnerRadiusMm * target.DrawingInnerRadiusMm;
-            double outer2 = target.DrawingOuterRadiusMm * target.DrawingOuterRadiusMm;
-            Parallel.For(0, encodingSize, parallel, y =>
-            {
-                for (int x = 0; x < encodingSize; x++)
-                {
-                    CalibrationPoint p = CalibrationReferencePattern.PixelToDisc(x, y, parameters.OuterRadiusMm, parameters.Kind);
-                    double r2 = p.X * p.X + p.Y * p.Y;
-                    if (r2 < inner2 - 1e-10 || r2 > outer2 + 1e-10) encoding[y * encodingSize + x] = 255;
-                }
-            });
-            RasterCodec.SavePng(output, encodingSize, encodingSize, encoding, grayscale: true);
+            int encodingSize = WriteEncodingImage(target, output, defaultCanvas, parallel);
+            // Windows always leaves the record beside an exported pattern.
+            CalibrationSessionJson.Save(Path.ChangeExtension(output, ".calibration.json"), session);
             return new { output, size = encodingSize };
         }
 
         int size = options.Int("size");
-        double canvasRadius = options.Double("canvas", Math.Max(CalibrationReferencePattern.CanvasRadiusMm, target.Parameters.OuterRadiusMm));
-        double inner = target.Parameters.InnerRadiusMm, outer = target.Parameters.OuterRadiusMm;
+        double canvasRadius = options.Double("canvas", defaultCanvas);
+        CalibrationParameters? actual = options.Optional("actual-r0") is null ? null : target.Parameters with
+        {
+            InnerRadiusMm = options.Double("actual-r0"),
+            OuterRadiusMm = options.Double("actual-r1"),
+            PitchLinear = options.Double("actual-pitch-linear", target.Parameters.PitchLinear),
+            PitchQuadratic = options.Double("actual-pitch-quadratic", target.Parameters.PitchQuadratic),
+            PitchCubic = options.Double("actual-pitch-cubic", target.Parameters.PitchCubic),
+        };
+        RasterCodec.SavePng(output, size, size, RenderTarget(target, canvasRadius, size, actual,
+            options.Double("rotation", 0) * Math.PI / 180, parallel), grayscale: true);
+        return new { output, size };
+    }
+
+    private static byte[] RenderTarget(CalibrationTarget target, double canvasRadius, int size,
+        CalibrationParameters? actual, double rotation, ParallelOptions parallel)
+    {
+        Func<CalibrationPoint, CalibrationPoint?>? inverse = actual is null ? null : target.CreateInverseMapping(actual, rotation);
+        CalibrationParameters bounds = actual ?? target.Parameters;
+        double inner = bounds.InnerRadiusMm, outer = bounds.OuterRadiusMm;
         byte[] pixels = new byte[checked(size * size)];
         double step = 2 * canvasRadius / size;
         Parallel.For(0, size, parallel, y =>
@@ -497,13 +560,51 @@ internal static partial class GuiBridge
             {
                 double xm = (x + 0.5) * step - canvasRadius;
                 double r2 = xm * xm + ym * ym;
-                pixels[y * size + x] = r2 >= inner * inner - 1e-10 && r2 <= outer * outer + 1e-10
-                    ? BinaryGrayscale.Quantize(target.Sample(xm, ym))
-                    : (byte)255;
+                byte value = 255;
+                if (r2 >= inner * inner - 1e-10 && r2 <= outer * outer + 1e-10)
+                {
+                    if (inverse is null) value = BinaryGrayscale.Quantize(target.Sample(xm, ym));
+                    else if (inverse(new(xm, ym)) is { } source) value = BinaryGrayscale.Quantize(target.Sample(source.X, source.Y));
+                }
+                pixels[y * size + x] = value;
+            }
+        });
+        return pixels;
+    }
+
+    /// <summary>Matches the Windows export. Band targets are addressed by sector rather than
+    /// drawn, so they export as a preview. Other targets keep their burned representation.</summary>
+    private static int WriteEncodingImage(CalibrationTarget target, string output, double canvas, ParallelOptions parallel)
+    {
+        if (target.HasClockRuler)
+            throw new InvalidOperationException("时钟尺预览是示意图。请从标定页生成 CD 音轨或直接刻录。");
+        if (target.HasWideAddressBands)
+        {
+            int previewSize = target.HasAngleSweep ? HighResolutionTargetSize : CalibrationReferencePattern.PixelSize;
+            RasterCodec.SavePng(output, previewSize, previewSize, RenderTarget(target, canvas, previewSize, null, 0, parallel), grayscale: true);
+            return previewSize;
+        }
+        int size = target.SchemaVersion >= 14 ? HighResolutionTargetSize : CalibrationReferencePattern.PixelSize;
+        bool originalPng = target.SchemaVersion == 6;
+        byte[] pixels = originalPng ? CalibrationReferencePattern.ReadGrayPixels() : new byte[checked(size * size)];
+        CalibrationParameters parameters = target.Parameters;
+        double centre = parameters.Kind == CalibrationDiscKind.Cd ? size / 2.0 : (size - 1) / 2.0;
+        double scale = parameters.OuterRadiusMm / (parameters.Kind == CalibrationDiscKind.Dvd ? (size - 1) / 2.0 : size / 2.0);
+        double inner2 = target.DrawingInnerRadiusMm * target.DrawingInnerRadiusMm;
+        double outer2 = target.DrawingOuterRadiusMm * target.DrawingOuterRadiusMm;
+        Parallel.For(0, size, parallel, y =>
+        {
+            double ym = (y - centre) * scale;
+            for (int x = 0; x < size; x++)
+            {
+                double xm = (x - centre) * scale;
+                double r2 = xm * xm + ym * ym;
+                if (!originalPng) pixels[y * size + x] = target.Sample(xm, ym);
+                else if (r2 < inner2 - 1e-10 || r2 > outer2 + 1e-10) pixels[y * size + x] = 255;
             }
         });
         RasterCodec.SavePng(output, size, size, pixels, grayscale: true);
-        return new { output, size };
+        return size;
     }
 
     private static object CalibrationGenerate(Options options, CancellationToken token)
@@ -511,6 +612,7 @@ internal static partial class GuiBridge
         CalibrationSession session = CalibrationSessionJson.Load(options.Require("session"));
         CalibrationTarget target = session.Target;
         CalibrationParameters p = target.Parameters;
+        ValidateOutput(p);
         string path = Path.GetFullPath(options.Require("output"));
         string extension = Path.GetExtension(path).ToLowerInvariant();
         bool discImage = p.Kind is CalibrationDiscKind.Dvd or CalibrationDiscKind.BluRay;
@@ -529,29 +631,20 @@ internal static partial class GuiBridge
             switch (p.Kind)
             {
                 case CalibrationDiscKind.Cd:
-                    CdTrackGenerator.GeneratePattern(target.Sample, staged,
-                        new CdDiscParameters(p.InnerRadiusMm, p.OuterRadiusMm, p.Sectors, p.LinearDensity, 0, p.OuterRadiusMm),
-                        session.CdInterleave, cancellationToken: token);
+                    CdTrackGenerator.GeneratePattern(target, staged, session.CdInterleave, cancellationToken: token);
                     break;
                 case CalibrationDiscKind.BluRay:
                 {
-                    BluRayDiscParameters disc = new(checked((uint)p.Sectors), 1, p.InnerRadiusMm, p.OuterRadiusMm);
-                    disc.Validate();
-                    uint start = checked((uint)p.DrawingStartSector);
-                    uint end = p.DrawingEndSectorExclusive == 0 ? disc.TotalSectors : checked((uint)p.DrawingEndSectorExclusive);
+                    BluRayDiscParameters disc = BluRayParameters(p);
                     using FileStream output = new(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     BluRayStreamingGenerator.GenerateToStream(output, new BluRayStreamingOptions(disc, 0, disc.TotalSectors),
-                        new BluRayPatternRangeMapping(disc, target.Sample, start, end, p.BluRayInvertMapping, allowParallelSampling: true),
-                        progress: null, cancellationToken: token);
+                        BluRayPatternMapping(target, disc), progress: null, cancellationToken: token);
                     break;
                 }
                 default:
                 {
                     using FileStream output = new(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    DvdStreamingGenerator.GeneratePattern(target.Sample, output,
-                        new DvdStreamingOptions(checked((uint)p.Sectors), p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
-                            PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic),
-                        cancellationToken: token);
+                    DvdStreamingGenerator.GeneratePattern(target, output, DvdOptions(p), cancellationToken: token);
                     break;
                 }
             }
@@ -568,38 +661,74 @@ internal static partial class GuiBridge
         }
     }
 
-    /// <summary>Fits the traces saved in the session. Auto mode widens the radius box a step
-    /// at a time until the optimum is interior, because a boundary-clamped answer is not a
-    /// measurement. Mirrors the Windows calibration page's search.</summary>
+    /// <summary>Same as Windows' mapping: the pattern inside the saved drawing range, zeros
+    /// outside, so the burn stream still covers every address.</summary>
+    private static BluRayPatternRangeMapping BluRayPatternMapping(CalibrationTarget target, BluRayDiscParameters disc)
+    {
+        uint start = checked((uint)target.Parameters.DrawingStartSector);
+        uint end = target.Parameters.DrawingEndSectorExclusive == 0
+            ? disc.TotalSectors
+            : checked((uint)target.Parameters.DrawingEndSectorExclusive);
+        if (target.HasWideAddressBands)
+            return new BluRayPatternRangeMapping(disc, start, end, target.WideBandSectorRanges, target.Parameters.BluRayInvertMapping,
+                target.HasAngleSweep ? new CalibrationAngleSweepSampler(target).Switches : null);
+        // Version 14 uses the original PNG orientation (image Y down, track Y up).
+        // Older targets and analytic artwork stay on their saved sampler contract.
+        if (target.SchemaVersion == 14 && target.Artwork == CalibrationArtwork.ReferenceCross)
+            return new BluRayPatternRangeMapping(disc, BluRayReferenceRaster.Value, start, end, target.Parameters.BluRayInvertMapping,
+                Math.Max(0, target.DrawingInnerRadiusMm * target.DrawingInnerRadiusMm - 1e-10),
+                target.DrawingOuterRadiusMm * target.DrawingOuterRadiusMm + 1e-10);
+        return new BluRayPatternRangeMapping(disc,
+            // BD track coordinates use Y up; the calibration canvas and original PNG use Y down.
+            target.SchemaVersion >= 14 ? (x, y) => target.Sample(x, -y) : target.Sample,
+            start, end, target.Parameters.BluRayInvertMapping, allowParallelSampling: true);
+    }
+
+    /// <summary>Fits the points saved in the session: separate segments for a boundary target,
+    /// and one curve otherwise. Auto mode widens the radius box a step at a time until the optimum
+    /// is interior, because a boundary-clamped answer is not a measurement. Mirrors the Windows
+    /// calibration page's search.</summary>
     private static object CalibrationFit(Options options, CancellationToken token)
     {
         CalibrationSession session = CalibrationSessionJson.Load(options.Require("session"));
         CalibrationTarget target = session.Target;
-        IReadOnlyList<CalibrationCrossTrace> traces = session.Photo?.Traces ?? [];
+        CalibrationPhotoSession? photo = session.Photo;
+        IReadOnlyList<CalibrationCrossTrace> traces = target.HasBoundaryPattern ? [] : photo?.Traces ?? [];
+        IReadOnlyList<CalibrationBoundarySegment> segments = target.HasBoundaryPattern ? photo?.BoundarySegments ?? [] : [];
         bool auto = options.Bool("auto", session.FitOptions?.AutoRange ?? true);
         CalibrationFitOptions fitOptions = FitOptions(session,
             options.Double("range", session.FitOptions?.RadiusRangeMm ?? 0.02), auto,
             options.Bool("fit-dvd-pitch", session.FitOptions?.FitDvdPitch ?? true));
 
-        (CalibrationFitResult result, double rangeMm) = auto
-            ? FitWithAutoRange(target, traces, fitOptions, token)
-            : (CalibrationCrossFitter.Fit(target, traces, fitOptions, token), fitOptions.RadiusRangeMm);
+        // A record that Windows marked as starting from its accepted ring estimate keeps doing so.
+        if (photo is { UseRingSeed: true, RingObservations: { } rings }
+            && RingEstimateAccepted(CalibrationRingFitter.Fit(target, rings, token), photo.PhysicalOuterRadiusMm) is { } seed)
+            fitOptions = fitOptions with { SearchCenter = seed };
 
-        CalibrationPoint[] points = traces.SelectMany(t => t.Points).ToArray();
+        (CalibrationFitResult result, double rangeMm) = target.HasBoundaryPattern
+            ? (CalibrationBoundaryFitter.Fit(target, segments, fitOptions, token), fitOptions.RadiusRangeMm)
+            : fitOptions.AutoRange == true
+                ? FitWithAutoRange(target, traces, fitOptions, token)
+                : (CalibrationCrossFitter.Fit(target, traces, fitOptions, token), fitOptions.RadiusRangeMm);
+
+        CalibrationPoint[] points = target.HasBoundaryPattern
+            ? segments.SelectMany(s => s.Points).ToArray()
+            : traces.SelectMany(t => t.Points).ToArray();
         double[] radii = points.Select(p => Math.Sqrt(p.X * p.X + p.Y * p.Y)).ToArray();
         bool canOutline = radii.Length >= 2 && radii.Max() > radii.Min();
+        int predictedArms = target.HasBoundaryPattern ? 2 : 1;
         var candidates = result.Candidates.Select(c =>
         {
             // A poor candidate can wind too tightly to trace. That rules out this candidate,
             // and the others are still worth showing.
-            IReadOnlyList<CalibrationPoint> outline = [];
+            IReadOnlyList<CalibrationPoint>[] outlines = [];
             string? outlineError = null;
             if (canOutline)
             {
                 try
                 {
-                    outline = CalibrationCrossPrediction.GetOutline(target, c.Parameters, radii.Min(), radii.Max(),
-                        c.RotationRadians, cancellationToken: token);
+                    outlines = Enumerable.Range(0, predictedArms).Select(arm => CalibrationCrossPrediction.GetOutline(target,
+                        c.Parameters, radii.Min(), radii.Max(), c.RotationRadians, armIndex: arm, cancellationToken: token)).ToArray();
                 }
                 catch (Exception error) when (error is InvalidOperationException or ArgumentException)
                 {
@@ -615,12 +744,14 @@ internal static partial class GuiBridge
                 rmsErrorMm = c.RmsErrorMm,
                 maxErrorMm = c.MaxErrorMm,
                 outlierCount = c.OutlierCount,
-                accepted = outlineError is null && double.IsFinite(c.RmsErrorMm) && double.IsFinite(c.MaxErrorMm)
-                    && c.RmsErrorMm <= MaxAcceptedRmsMm && c.MaxErrorMm <= MaxAcceptedPointErrorMm,
-                outline,
+                accepted = outlineError is null && ResidualAccepted(c.RmsErrorMm, c.MaxErrorMm),
+                // Only the fitter's own answer is a result. Other boundary candidates are for comparison.
+                recommended = !target.HasBoundaryPattern
+                    || (result.Succeeded && c.Parameters == result.BestParameters && c.RotationRadians == result.RotationRadians),
+                outlines,
                 outlineError,
-                outlierPointIndices = outline.Count < 2 ? [] : Enumerable.Range(0, points.Length)
-                    .Where(i => DistanceToPolyline(points[i], outline) > threshold).ToArray(),
+                outlierPointIndices = outlines.Length == 0 ? [] : Enumerable.Range(0, points.Length)
+                    .Where(i => outlines.Min(outline => DistanceToPolyline(points[i], outline)) > threshold).ToArray(),
             };
         }).ToArray();
         return new
@@ -647,7 +778,7 @@ internal static partial class GuiBridge
             last = result;
             // BD's observed curve continues beyond the drawing band, so a narrow box can return
             // an interior solution with a visibly unusable residual. Keep widening past it.
-            bool unusableBluRay = target.Parameters.Kind == CalibrationDiscKind.BluRay && result.RmsErrorMm > MaxAcceptedPointErrorMm;
+            bool unusableBluRay = target.Parameters.Kind == CalibrationDiscKind.BluRay && result.RmsErrorMm > 0.8;
             if (result.Succeeded && !result.BoundaryLimited && !unusableBluRay) return (result, range);
             if (result.Succeeded && (best is null || result.RmsErrorMm < best.RmsErrorMm))
             {
@@ -696,7 +827,7 @@ internal static partial class GuiBridge
         if (!fit.Transform.IsValidForDisc(canvasRadius))
             throw new ArgumentException("The photo transform degenerates inside the canvas. Adjust the outline points.");
         BgraRaster source = RasterCodec.LoadBgra32(options.Require("input"));
-        int pixelSize = options.Int("size", RectifiedPhotoSize);
+        int pixelSize = options.Int("size", RectifiedPixelSize(fit.Transform, canvasRadius));
         byte[] pixels = Rectify(source, fit.Transform.DiscToSourceMatrix9, canvasRadius, pixelSize, token);
         string output = Path.GetFullPath(options.Require("output"));
         RasterCodec.SavePng(output, pixelSize, pixelSize, pixels, grayscale: false);
@@ -710,6 +841,33 @@ internal static partial class GuiBridge
             canvasRadiusMm = canvasRadius,
             pixelSize,
         };
+    }
+
+    /// <summary>Keeps source detail at the most magnified part of the projected disc, up to the
+    /// shared limit, without tying resolution to photo background or rotation. Same as Windows.</summary>
+    private static int RectifiedPixelSize(CalibrationPhotoTransform transform, double canvasRadius)
+    {
+        double[] m = transform.DiscToSourceMatrix9;
+        double ScaleAt(double x, double y)
+        {
+            double w = m[6] * x + m[7] * y + m[8];
+            double u = (m[0] * x + m[1] * y + m[2]) / w;
+            double v = (m[3] * x + m[4] * y + m[5]) / w;
+            double ux = (m[0] - m[6] * u) / w, uy = (m[1] - m[7] * u) / w;
+            double vx = (m[3] - m[6] * v) / w, vy = (m[4] - m[7] * v) / w;
+            // Largest singular value of the local source-pixels / disc-mm Jacobian.
+            double a = ux * ux + vx * vx, b = ux * uy + vx * vy, c = uy * uy + vy * vy;
+            return Math.Sqrt((a + c + Math.Sqrt((a - c) * (a - c) + 4 * b * b)) / 2);
+        }
+        double maxScale = ScaleAt(0, 0);
+        for (int ring = 1; ring <= 2; ring++)
+            for (int i = 0; i < 64; i++)
+            {
+                double angle = i * Math.Tau / 64, radius = canvasRadius * ring / 2;
+                maxScale = Math.Max(maxScale, ScaleAt(radius * Math.Cos(angle), radius * Math.Sin(angle)));
+            }
+        double size = Math.Ceiling(2 * canvasRadius * maxScale - 1e-9);
+        return (int)Math.Clamp(size, 32, CalibrationPhotoLimits.MaxRectifiedDimension);
     }
 
     private static byte[] Rectify(BgraRaster image, double[] matrix, double canvasRadius, int pixelSize, CancellationToken token)
@@ -754,11 +912,24 @@ internal static partial class GuiBridge
 
     // ---- Option helpers ----
 
-    private static BluRayDiscParameters BluRayDisc(Options options, string innerKey, string outerKey)
+    private static BluRayDiscParameters BluRayDisc(Options options, string innerKey, string outerKey, string pitchKey)
     {
         long sectors = options.Long("total-sectors");
         if (sectors > uint.MaxValue) throw new ArgumentOutOfRangeException(nameof(sectors), "Too many sectors for the BD engine.");
-        BluRayDiscParameters disc = new((uint)sectors, 1, options.Double(innerKey), options.Double(outerKey));
+        BluRayDiscParameters disc = new((uint)sectors, 1, options.Double(innerKey), options.Double(outerKey),
+            PitchLinear: options.Double($"{pitchKey}-linear", 0),
+            PitchQuadratic: options.Double($"{pitchKey}-quadratic", 0),
+            PitchCubic: options.Double($"{pitchKey}-cubic", 0));
+        disc.Validate();
+        return disc;
+    }
+
+    private static CdDiscParameters CdDisc(Options options, string innerKey, string outerKey, string pitchKey)
+    {
+        CdDiscParameters disc = new(options.Double(innerKey), options.Double(outerKey), options.Long("sectors"),
+            PitchLinear: options.Double($"{pitchKey}-linear", 0),
+            PitchQuadratic: options.Double($"{pitchKey}-quadratic", 0),
+            PitchCubic: options.Double($"{pitchKey}-cubic", 0));
         disc.Validate();
         return disc;
     }

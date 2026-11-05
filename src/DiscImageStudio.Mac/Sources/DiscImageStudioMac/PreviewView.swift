@@ -237,11 +237,9 @@ struct PreviewView: View {
             Section("Measured disc") {
                 NumberField(title: "Inner radius", value: refreshing(\.innerRadiusMm), unit: "mm")
                 NumberField(title: "Outer radius", value: refreshing(\.outerRadiusMm), unit: "mm")
-                if app.project?.discFamily == .dvd {
-                    NumberField(title: "Pitch, linear", value: refreshing(\.pitchLinear))
-                    NumberField(title: "Pitch, quadratic", value: refreshing(\.pitchQuadratic))
-                    NumberField(title: "Pitch, cubic", value: refreshing(\.pitchCubic))
-                }
+                NumberField(title: "Pitch, linear", value: refreshing(\.pitchLinear))
+                NumberField(title: "Pitch, quadratic", value: refreshing(\.pitchQuadratic))
+                NumberField(title: "Pitch, cubic", value: refreshing(\.pitchCubic))
                 Button("Use Project Geometry") {
                     if let project = app.project {
                         model.resetMeasured(project)

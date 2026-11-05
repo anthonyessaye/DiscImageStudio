@@ -84,11 +84,19 @@ public enum CommandBuilder {
         ]
     }
 
-    private static func dvdPitch(_ g: ProjectGeometry) -> [String] {
+    private static func pitch(_ g: ProjectGeometry) -> [String] {
         [
             "--pitch-linear", number(g.pitchLinear),
             "--pitch-quadratic", number(g.pitchQuadratic),
             "--pitch-cubic", number(g.pitchCubic),
+        ]
+    }
+
+    private static func actualPitch(_ m: MeasuredGeometry) -> [String] {
+        [
+            "--actual-pitch-linear", number(m.pitchLinear),
+            "--actual-pitch-quadratic", number(m.pitchQuadratic),
+            "--actual-pitch-cubic", number(m.pitchCubic),
         ]
     }
 
@@ -102,7 +110,7 @@ public enum CommandBuilder {
             var arguments = [
                 "cd-generate", "--input", compositePath, "--output", output,
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm), "--sectors", String(g.sectors),
-            ] + toneArguments(s.tone)
+            ] + pitch(g) + toneArguments(s.tone)
             if s.hasFiles {
                 arguments += ["--data-dir", s.dataDirectory, "--volume-label", s.volumeLabel, "--file-position", s.filePosition]
             } else {
@@ -114,7 +122,7 @@ public enum CommandBuilder {
                 "solve", "--image", compositePath, "--iso-output", output,
                 "--total-sectors", String(g.sectors),
                 "--inner-radius-mm", number(g.innerRadiusMm), "--outer-radius-mm", number(g.outerRadiusMm),
-            ] + dvdPitch(g) + [
+            ] + pitch(g) + [
                 "--spiral-direction", "cw", "--image-threshold", "128", "--alpha-threshold", "1",
             ] + toneArguments(s.tone, levels: 2) + [
                 "--algorithm", "dispersion", "--iterations-per-block", "1", "--fast-output", "true",
@@ -131,6 +139,7 @@ public enum CommandBuilder {
                 "bd-generate", "--input", compositePath, "--output", output,
                 "--total-sectors", String(g.sectors),
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm),
+            ] + pitch(g) + [
                 "--invert", String(s.invertMapping), "--volume-label", s.volumeLabel,
             ] + toneArguments(s.tone, levels: 2)
             if s.hasFiles {
@@ -160,6 +169,7 @@ public enum CommandBuilder {
                 "cd-preview-warp", "--input", sourcePath, "--output", outputPath,
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm), "--sectors", String(g.sectors),
                 "--actual-r0", number(measured.innerRadiusMm), "--actual-r1", number(measured.outerRadiusMm),
+            ] + pitch(g) + actualPitch(measured) + [
                 "--size", String(size), "--samples-per-sector", String(samplesPerSector),
             ] + toneArguments(s.tone)
             if s.hasFiles {
@@ -174,10 +184,7 @@ public enum CommandBuilder {
                 "--total-sectors", String(g.sectors), "--lba", String(start), "--fill-sectors", String(sectors),
                 "--generated-inner-radius-mm", number(g.innerRadiusMm), "--generated-outer-radius-mm", number(g.outerRadiusMm),
                 "--actual-inner-radius-mm", number(measured.innerRadiusMm), "--actual-outer-radius-mm", number(measured.outerRadiusMm),
-            ] + dvdPitch(g) + [
-                "--actual-pitch-linear", number(measured.pitchLinear),
-                "--actual-pitch-quadratic", number(measured.pitchQuadratic),
-                "--actual-pitch-cubic", number(measured.pitchCubic),
+            ] + pitch(g) + actualPitch(measured) + [
                 "--spiral-direction", "cw", "--image-threshold", "128", "--alpha-threshold", "1",
             ] + toneArguments(s.tone, levels: 2) + [
                 "--preview-size", String(size), "--samples-per-sector", String(samplesPerSector),
@@ -188,6 +195,7 @@ public enum CommandBuilder {
                 "--size", String(size), "--total-sectors", String(g.sectors),
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm),
                 "--actual-r0", number(measured.innerRadiusMm), "--actual-r1", number(measured.outerRadiusMm),
+            ] + pitch(g) + actualPitch(measured) + [
                 "--invert", String(s.invertMapping),
             ] + toneArguments(s.tone, levels: 2)
             if let drawing {
@@ -216,6 +224,9 @@ public enum CommandBuilder {
             var arguments = [
                 "cd-preview-track", "--track", artifactPath, "--output", outputPath,
                 "--r0", number(measured.innerRadiusMm), "--r1", number(measured.outerRadiusMm), "--sectors", String(g.sectors),
+                "--pitch-linear", number(measured.pitchLinear),
+                "--pitch-quadratic", number(measured.pitchQuadratic),
+                "--pitch-cubic", number(measured.pitchCubic),
                 "--size", String(size), "--byte-step", String(bytesPerSector / max(samplesPerSector, 1)),
             ]
             if !isData { arguments += ["--deinterleave", String(s.outputs.interleave)] }
@@ -234,7 +245,7 @@ public enum CommandBuilder {
                 "gui-bd-preview", "--mode", "readback", "--input", artifactPath, "--output", outputPath,
                 "--size", String(size), "--total-sectors", String(g.sectors),
                 "--actual-r0", number(measured.innerRadiusMm), "--actual-r1", number(measured.outerRadiusMm),
-            ]
+            ] + actualPitch(measured)
         }
     }
 
@@ -251,12 +262,13 @@ public enum CommandBuilder {
                 "gui-dvd-tone-preview", "--input", sourcePath, "--output", outputPath,
                 "--size", "420", "--samples-per-sector", "8", "--total-sectors", String(g.sectors),
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm),
-            ] + dvdPitch(g) + toneArguments(s.tone, levels: 2)
+            ] + pitch(g) + toneArguments(s.tone, levels: 2)
         case .bd:
             return [
                 "gui-bd-preview", "--mode", "projection", "--input", sourcePath, "--output", outputPath,
                 "--size", "512", "--total-sectors", String(g.sectors),
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm),
+            ] + pitch(g) + [
                 "--invert", String(s.invertMapping),
             ] + toneArguments(s.tone, levels: 2)
         }
@@ -269,7 +281,21 @@ public enum CommandBuilder {
         let sectorsKey = family == .cd ? "--sectors" : "--total-sectors"
         return ["--family", family.rawValue, sectorsKey, String(g.sectors),
                 "--r0", number(g.innerRadiusMm), "--r1", number(g.outerRadiusMm)]
-            + (family == .dvd ? dvdPitch(g) : [])
+            + pitch(g)
+    }
+
+    /// A new target for one stage, from the geometry the disc will be generated with.
+    public static func calibrationCreate(sessionPath: String, stage: CalibrationStage, family: DiscFamily, geometry g: ProjectGeometry,
+                                         interleave: Bool, invertMapping: Bool) -> [String] {
+        var arguments = ["gui-calibration-create", "--session", sessionPath, "--stage", stage.rawValue]
+            + helperGeometry(family, g)
+        switch family {
+        case .cd: arguments += ["--cd-interleave", String(interleave)]
+        // Unlike the other helpers, this one reads a DVD's count from --sectors.
+        case .dvd: arguments += ["--sectors", String(g.sectors)]
+        case .bd: arguments += ["--invert", String(invertMapping)]
+        }
+        return arguments
     }
 
     public static func overlay(_ s: DiscJobSettings, measured: MeasuredGeometry, path: String, drawing: (start: Int64, end: Int64)) -> [String] {
@@ -279,10 +305,7 @@ public enum CommandBuilder {
             "--drawing-start", String(drawing.start), "--drawing-end", String(drawing.end),
             sectorsKey, String(s.geometry.sectors),
             "--actual-r0", number(measured.innerRadiusMm), "--actual-r1", number(measured.outerRadiusMm),
-            "--actual-pitch-linear", number(measured.pitchLinear),
-            "--actual-pitch-quadratic", number(measured.pitchQuadratic),
-            "--actual-pitch-cubic", number(measured.pitchCubic),
-        ]
+        ] + actualPitch(measured)
     }
 
     public static func drawingPlan(_ s: DiscJobSettings) -> [String] {

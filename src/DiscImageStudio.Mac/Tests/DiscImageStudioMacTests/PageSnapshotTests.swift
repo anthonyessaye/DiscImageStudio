@@ -120,6 +120,7 @@ final class PageSnapshotTests: XCTestCase {
         calibration.step = .photo
         try await snapshot(CalibrationView(model: calibration).environmentObject(app), name: "calibration-photo")
 
+        calibration.stage = .fine
         calibration.rectified = NSImage(contentsOf: photoFile)
         calibration.rectifiedRadiusMm = 63
         for i in 0..<8 {
@@ -128,6 +129,43 @@ final class PageSnapshotTests: XCTestCase {
         XCTAssertEqual(calibration.tracePoints.count, 8)
         calibration.step = .trace
         try await snapshot(CalibrationView(model: calibration).environmentObject(app), name: "calibration-trace")
+
+        // Each stage's own measuring page, from a real target through the real engine.
+        for stage in CalibrationStage.selectable {
+            let staged = CalibrationModel()
+            staged.stage = stage
+            staged.createTarget(at: work.appendingPathComponent("\(stage.rawValue).calibration.json"), app: app)
+            await pump(2)
+            let info = try XCTUnwrap(staged.info, staged.statusMessage)
+            try await snapshot(CalibrationView(model: staged).environmentObject(app), name: "calibration-\(stage.rawValue)-target")
+            staged.setPhoto(file: try XCTUnwrap(app.cacheDirectory.appendingPathComponent("calibration-target-\(info.id.prefix(8)).png") as URL?),
+                            base64: "")
+            staged.rectified = NSImage(contentsOf: app.cacheDirectory.appendingPathComponent("calibration-target-\(info.id.prefix(8)).png"))
+            staged.step = .trace
+            switch stage {
+            case .coarse:
+                for (index, edge) in info.bandEdges.enumerated() where index < 4 {
+                    staged.markBandEdge(CalibrationPoint(x: edge.nominalRadiusMm * cos(0.5), y: edge.nominalRadiusMm * sin(0.5)))
+                }
+            case .boundary:
+                for section in 0..<2 {
+                    if section > 0 { staged.addSegment() }
+                    for i in 0..<5 {
+                        let r = 28 + Double(section * 12 + i * 2), a = 0.4 + Double(section) * 2 + Double(i) * 0.2
+                        staged.addTracePoint(CalibrationPoint(x: r * cos(a), y: r * sin(a)))
+                    }
+                }
+            default:
+                for i in 0..<8 { staged.addTracePoint(CalibrationPoint(x: 26 + Double(i) * 3.5, y: Double(i) * 1.5)) }
+            }
+            try await snapshot(CalibrationView(model: staged).environmentObject(app), name: "calibration-\(stage.rawValue)-measure")
+        }
+        let mismatched = CalibrationModel()
+        mismatched.stage = .coarse
+        mismatched.createTarget(at: work.appendingPathComponent("mismatch.calibration.json"), app: app)
+        await pump(2)
+        mismatched.selectStage(.fine)
+        try await snapshot(CalibrationView(model: mismatched).environmentObject(app), name: "calibration-mismatch")
     }
 
     func testThemeChangeIsPublished() async throws {

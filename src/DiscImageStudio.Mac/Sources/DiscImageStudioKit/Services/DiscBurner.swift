@@ -31,11 +31,14 @@ public struct DiscMedia: Equatable, Sendable {
     public var mediaClass: DiscMediaClass
     public var isBlank: Bool
     public var freeBlocks: Int64
+    /// The disc's whole capacity, including anything already written on it.
+    public var totalBlocks: Int64
 
-    public init(mediaClass: DiscMediaClass, isBlank: Bool, freeBlocks: Int64) {
+    public init(mediaClass: DiscMediaClass, isBlank: Bool, freeBlocks: Int64, totalBlocks: Int64? = nil) {
         self.mediaClass = mediaClass
         self.isBlank = isBlank
         self.freeBlocks = freeBlocks
+        self.totalBlocks = totalBlocks ?? freeBlocks
     }
 }
 
@@ -282,8 +285,19 @@ public enum DiscBurner {
         default: return nil
         }
         let free = (info[DRDeviceMediaBlocksFreeKey] as? NSNumber)?.int64Value ?? 0
+        let used = (info[DRDeviceMediaBlocksUsedKey] as? NSNumber)?.int64Value ?? 0
+        let overwritable = (info[DRDeviceMediaBlocksOverwritableKey] as? NSNumber)?.int64Value ?? 0
         let blank = (info[DRDeviceMediaIsBlankKey] as? NSNumber)?.boolValue ?? false
-        return DiscMedia(mediaClass: mediaClass, isBlank: blank, freeBlocks: free)
+        return DiscMedia(mediaClass: mediaClass, isBlank: blank, freeBlocks: free, totalBlocks: max(free + used, overwritable))
+    }
+
+    /// Reads the disc in a drive. This only asks for its status, so nothing is written.
+    public static func loadedMedia(device: BurnDevice?) throws -> DiscMedia {
+        guard let drive = findDevice(servicePath: device?.servicePath) else {
+            throw DiscBurnFailure("No recorder found. Connect a recorder and retry, or enter the sector count in Project Settings.")
+        }
+        guard let media = media(of: drive) else { throw DiscBurnFailure("There's no disc in the drive.") }
+        return media
     }
 
     /// Everything that happens before the laser could fire. Writes nothing to the disc.

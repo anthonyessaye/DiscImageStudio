@@ -228,17 +228,11 @@ final class AppModel: ObservableObject {
                              "--family", project.discFamily.rawValue,
                              "--sectors", String(project.geometry.sectors),
                              "--r0", CommandBuilder.number(project.geometry.innerRadiusMm),
-                             "--r1", CommandBuilder.number(project.geometry.outerRadiusMm)]
-            switch project.discFamily {
-            case .dvd:
-                arguments += ["--pitch-linear", CommandBuilder.number(project.geometry.pitchLinear),
-                              "--pitch-quadratic", CommandBuilder.number(project.geometry.pitchQuadratic),
-                              "--pitch-cubic", CommandBuilder.number(project.geometry.pitchCubic)]
-            case .bd:
-                arguments += ["--invert", String(project.bluRay?.invertMapping ?? false)]
-            case .cd:
-                break
-            }
+                             "--r1", CommandBuilder.number(project.geometry.outerRadiusMm),
+                             "--pitch-linear", CommandBuilder.number(project.geometry.pitchLinear),
+                             "--pitch-quadratic", CommandBuilder.number(project.geometry.pitchQuadratic),
+                             "--pitch-cubic", CommandBuilder.number(project.geometry.pitchCubic)]
+            if project.discFamily == .bd { arguments += ["--invert", String(project.bluRay?.invertMapping ?? false)] }
             _ = try await runner.capture(arguments)
             await reloadPresets()
         } catch {
@@ -426,6 +420,26 @@ final class AppModel: ObservableObject {
         project = document
         if !isLoading { isDirty = true }
         if recompose { scheduleComposite() } else { scheduleTonePreview() }
+    }
+
+    /// Writes a calibration result into the project, whose geometry the next target and every
+    /// later generation use. A coarse estimate leaves the pitch alone, since it doesn't measure it.
+    func applyCalibration(_ p: CalibrationParameters, includePitch: Bool, interleave: Bool?) {
+        updateProject(recompose: true) { document in
+            document.geometry.innerRadiusMm = p.innerRadiusMm
+            document.geometry.outerRadiusMm = p.outerRadiusMm
+            document.geometry.sectors = p.sectors
+            if includePitch {
+                document.geometry.pitchLinear = p.pitchLinear
+                document.geometry.pitchQuadratic = p.pitchQuadratic
+                document.geometry.pitchCubic = p.pitchCubic
+            }
+            if p.family == .bd {
+                document.bluRay = ProjectBluRaySettings(invertMapping: p.bluRayInvertMapping)
+            }
+            if let interleave { document.outputs.interleave = interleave }
+        }
+        appendLog("Calibration applied: inner \(p.innerRadiusMm), outer \(p.outerRadiusMm)")
     }
 
     var jobSettings: DiscJobSettings? {

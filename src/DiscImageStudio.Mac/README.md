@@ -35,7 +35,13 @@ Write WAV + CUE, RAW or ISO files, with live progress and cancel. You can also p
 
 ### 4. Calibrate to your discs
 
-Every disc model differs slightly. Burn a known target, photograph the disc, trace the curve that appears, and the engine fits that disc's real geometry so your pictures line up.
+Every disc model differs slightly. Calibration measures your disc's real geometry in three stages, the same as the Windows app. Each stage burns its own known target, then you photograph the disc, correct the photo's perspective and measure it. Each result becomes the project geometry that the next stage's target is made from.
+
+1. **Coarse:** mark the six edges of three broad bands along one radius. The engine estimates the radii, and reads the angle marks in the bands to refine them.
+2. **Boundary:** trace the visible sections of a wavy boundary to refine the radii further. Sections don't need to join.
+3. **Fine:** trace one thin cross arm. This stage can also fit the track pitch's linear, quadratic and cubic terms on CD, DVD and Blu-ray.
+
+The page can read a blank disc's sector count from the drive. Applying a result needs you to confirm that the predicted curve matches your photo. As on Windows, a high point error is a warning, not a block. Calibration records open on both platforms.
 
 ![The Calibration page, with a fitted curve following the traced points](docs/media/calibration.png)
 
@@ -66,10 +72,13 @@ The script bundles the engine into the app, so nothing else needs installing to 
 | CD, DVD and Blu-ray generation | ✅ Tested | Small test discs through the real engine, plus one full 80-minute CD track |
 | Previews and read-back | ✅ Tested | Real engine output for all three disc types |
 | Calibration fit | ✅ Tested | Reproduces the published answer for the repo's real traced Blu-ray curve, and recovers known radii on synthetic discs |
+| Calibration stages | ✅ Tested on synthetic discs | Each stage runs through the page's own model: the engine renders its target on a disc of known geometry, which goes through photo correction and is measured. Coarse, boundary and fine each recover the hidden radii, the angle marks are read from a blurred photo, and fine fits pitch on CD and Blu-ray. Not yet tried on a burned disc |
+| Track pitch on CD and Blu-ray | ✅ Tested | Non-zero coefficients reach generation, previews, read-back, presets and file records unchanged, and visibly change the previews |
+| Reading a disc's sector count | ⚠️ Not yet | Needs a blank disc in a drive |
 | Project files | ✅ Tested | Files saved here pass the engine's project validator, the same code Windows loads them with |
 | Cancelling | ✅ Tested | A real Blu-ray job stops promptly and leaves no finished-looking file |
 | Page layout | ✅ Rendered | Pages rendered off-screen and checked by eye |
-| Clicking through the live app | ⚠️ Not yet | Dragging, file dialogs and the real title bar and sidebar need a hands-on pass |
+| Clicking through the live app | ⚠️ Not yet | Dragging, zoomed clicking on the calibration photo, file dialogs and the real title bar and sidebar need a hands-on pass |
 | Burning | ⚠️ DVD-R only | Picture-only DVD-Rs burned at 4x on a TEAC DV-W28S-VT with **Verify** off, since its check can report a false failure. CD and Blu-ray burning are untested |
 | Windows build after this work | ⚠️ Partly | The Blu-ray preview moved to shared code. The Windows app and its tests compile from a Mac using .NET's Windows targeting, but that skips the Windows image code, and nothing has run on Windows |
 
@@ -77,6 +86,7 @@ The script bundles the engine into the app, so nothing else needs installing to 
 
 - **Burning:** Windows controls the burner through IMAPI2, and this app uses DiscRecording, so results may differ. Images are written to a file first, so a Blu-ray needs about 25 GB free. Images are written disc-at-once from the file's exact bytes, because `hdiutil burn` refuses picture-only images or replaces them with a new filesystem. On audio discs macOS adds its own track gap and the drive can't be chosen, so the picture may not line up.
 - **Language:** the interface is English only, where Windows also has Chinese, Japanese and Turkish.
+- **Calibration:** older records whose targets were measured with the clock ruler or radial arcs open here but can only be measured on Windows. Older cross targets are traced here rather than ring-measured. Burning a calibration target streams it straight to the drive on Windows; here it's generated to a file and burned from the Burn page. Calibration also lives inside a project here, rather than also on its own page.
 - **Layer compositing:** this is a Core Graphics rewrite of the Windows composer. Placement follows the same rules, but image scaling isn't pixel-identical.
 
 Project files (`.discproj`) and calibration records use the same formats on both platforms. A project's image paths are absolute, so images need re-linking if they move.
@@ -92,7 +102,7 @@ scripts                      build-app.sh and render-demo.sh
 ../DiscImageStudio.Cli/GuiBridge.cs   gui-* commands for engine features the Windows app calls in process
 ```
 
-The app runs the engine as a separate process. Most `gui-*` commands print one JSON document, and failures come back as an `error:` line on stderr with a non-zero exit. Setting `DISC_IMAGE_STUDIO_JSON_PROGRESS=1` makes generation commands print `@@dis-progress {json}` lines.
+The app runs the engine as a separate process. The calibration stages use `gui-calibration-create --stage coarse|boundary|fine`, `gui-calibration-rings` for the band edges, and `gui-calibration-fit`, which fits boundary sections or a single curve depending on the record. Most `gui-*` commands print one JSON document, and failures come back as an `error:` line on stderr with a non-zero exit. Setting `DISC_IMAGE_STUDIO_JSON_PROGRESS=1` makes generation commands print `@@dis-progress {json}` lines.
 
 ### Run the tests
 

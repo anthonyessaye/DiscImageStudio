@@ -71,6 +71,26 @@ public enum DesignComposer {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// The largest side a calibration photo keeps, so it stays within the 8192 px and 32 megapixel
+    /// limits shared with the engine and the Windows app. A photo already inside them keeps its size.
+    public static func calibrationPhotoMaxSize(width: Int, height: Int) -> Int {
+        let side = Double(max(width, height))
+        let pixels = Double(width) * Double(height)
+        let scale = min(1, min(8192 / side, (32 * 1024 * 1024 / pixels).squareRoot()))
+        return Int((side * scale).rounded(.down))
+    }
+
+    /// A photo at its working resolution, with its orientation tag applied.
+    public static func loadCalibrationPhoto(path: String) -> CGImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let source = CGImageSourceCreateWithURL(url, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return loadImage(path: path, maxSize: calibrationPhotoMaxSize(width: width, height: height))
+    }
+
     /// `layers` runs topmost-first, like the layer panel, so painting goes in reverse.
     public static func render(layers: [ComposerLayer], canvasOuterRadiusMm: Double, outputSize: Int) throws -> CGImage {
         guard canvasOuterRadiusMm > 0, outputSize > 0,

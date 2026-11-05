@@ -149,6 +149,31 @@ public struct CalibrationCrossTrace: Codable, Equatable, Sendable {
     }
 }
 
+/// One marked band edge. Edge ids are the engine's: 0 to 2 are the inner edges of bands 1 to 3,
+/// and 3 to 5 are their outer edges.
+public struct CalibrationRingObservation: Codable, Equatable, Sendable {
+    public var ringIndex: Int
+    public var radiusMm: Double
+    public var points: [CalibrationPoint]?
+
+    public init(ringIndex: Int, radiusMm: Double, points: [CalibrationPoint]? = nil) {
+        self.ringIndex = ringIndex
+        self.radiusMm = radiusMm
+        self.points = points
+    }
+}
+
+/// One continuous visible section of a boundary. Sections are never joined to each other.
+public struct CalibrationBoundarySegment: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var points: [CalibrationPoint]
+
+    public init(id: Int, points: [CalibrationPoint] = []) {
+        self.id = id
+        self.points = points
+    }
+}
+
 public struct CalibrationPhoto: Codable, Equatable, Sendable {
     public var imagePngBase64: String
     public var outerBoundary: [CalibrationPoint]
@@ -156,15 +181,25 @@ public struct CalibrationPhoto: Codable, Equatable, Sendable {
     public var physicalOuterRadiusMm: Double
     public var rectificationConfirmed: Bool
     public var traces: [CalibrationCrossTrace]
+    public var isCoarseMode: Bool?
+    public var ringObservations: [CalibrationRingObservation]?
+    public var bandRaySelection: Int?
+    public var boundarySegments: [CalibrationBoundarySegment]?
 
     public init(imagePngBase64: String, outerBoundary: [CalibrationPoint], holeBoundary: [CalibrationPoint],
-                physicalOuterRadiusMm: Double, rectificationConfirmed: Bool, traces: [CalibrationCrossTrace]) {
+                physicalOuterRadiusMm: Double, rectificationConfirmed: Bool, traces: [CalibrationCrossTrace],
+                isCoarseMode: Bool? = nil, ringObservations: [CalibrationRingObservation]? = nil,
+                bandRaySelection: Int? = nil, boundarySegments: [CalibrationBoundarySegment]? = nil) {
         self.imagePngBase64 = imagePngBase64
         self.outerBoundary = outerBoundary
         self.holeBoundary = holeBoundary
         self.physicalOuterRadiusMm = physicalOuterRadiusMm
         self.rectificationConfirmed = rectificationConfirmed
         self.traces = traces
+        self.isCoarseMode = isCoarseMode
+        self.ringObservations = ringObservations
+        self.bandRaySelection = bandRaySelection
+        self.boundarySegments = boundarySegments
     }
 }
 
@@ -174,9 +209,62 @@ public struct CalibrationFitOptions: Codable, Equatable, Sendable {
     public var autoRange: Bool?
 }
 
+/// The three stages of the workflow, in the order a new disc goes through them.
+public enum CalibrationStage: String, Codable, Identifiable, Sendable {
+    case coarse, boundary, fine
+    /// A record whose older measuring method only the Windows app has.
+    case windowsOnly
+
+    public static let selectable: [CalibrationStage] = [.coarse, .boundary, .fine]
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .coarse: "Coarse"
+        case .boundary: "Boundary"
+        case .fine: "Fine"
+        case .windowsOnly: "Older record"
+        }
+    }
+
+    public var purpose: String {
+        switch self {
+        case .coarse: "Mark six band edges on one radius."
+        case .boundary: "Refine radii along visible boundaries."
+        case .fine: "Fit disc parameters from one traced cross arm."
+        case .windowsOnly: "This record's measuring method is only in the Windows app."
+        }
+    }
+}
+
+public struct CalibrationBandEdge: Decodable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var band: Int
+    public var isOuter: Bool
+    public var nominalRadiusMm: Double
+
+    public init(id: Int, band: Int, isOuter: Bool, nominalRadiusMm: Double) {
+        self.id = id
+        self.band = band
+        self.isOuter = isOuter
+        self.nominalRadiusMm = nominalRadiusMm
+    }
+
+    public var label: String { "Band \(band) \(isOuter ? "outer" : "inner")" }
+    public var badge: String { "\(band)\(isOuter ? "o" : "i")" }
+}
+
 public struct CalibrationSessionInfo: Decodable, Sendable {
     public var sessionPath: String
     public var id: String
+    public var schemaVersion: Int
+    public var artwork: String
+    public var stage: CalibrationStage
+    public var hasBoundaryPattern: Bool
+    public var hasWideBands: Bool
+    public var hasAngleSweep: Bool
+    public var bandEdges: [CalibrationBandEdge]
     public var parameters: CalibrationParameters
     public var canvasOuterRadiusMm: Double
     public var cdInterleave: Bool
@@ -205,7 +293,10 @@ public struct CalibrationCandidate: Decodable, Identifiable, Sendable {
     public var maxErrorMm: Double
     public var outlierCount: Int
     public var accepted: Bool
-    public var outline: [CalibrationPoint]
+    /// True for the fitter's own answer. Other boundary candidates are only for comparison.
+    public var recommended: Bool
+    /// The predicted curves: two for a boundary target, and one otherwise.
+    public var outlines: [[CalibrationPoint]]
     public var outlineError: String?
     public var outlierPointIndices: [Int]
 
@@ -219,6 +310,31 @@ public struct CalibrationFitOutcome: Decodable, Sendable {
     public var rangeExpanded: Bool
     public var warnings: [String]
     public var candidates: [CalibrationCandidate]
+}
+
+/// The answer from gui-calibration-rings.
+public struct CalibrationRingsOutcome: Decodable, Sendable {
+    public struct Estimate: Decodable, Sendable {
+        public var parameters: CalibrationParameters
+        public var rmsErrorMm: Double
+        public var maxErrorMm: Double
+    }
+
+    public var succeeded: Bool
+    public var warnings: [String]
+    public var estimate: Estimate?
+    public var accepted: Bool
+    public var oneRay: Bool
+    public var sweepStatus: String?
+    public var sweepStations: Int
+    public var degreesPerTurnOffset: [Double]
+    public var corrected: CalibrationParameters?
+    /// What to carry to the next target, if anything: the corrected radii when the angle marks
+    /// could be read, and otherwise the band-edge estimate.
+    public var apply: CalibrationParameters?
+    public var segmentWidthsMm: [Double?]
+    public var innerEdgeSpacingsMm: [Double?]
+    public var predictedInnerEdgeSpacingsMm: [Double?]
 }
 
 public struct PhotoRectifyRequest: Encodable, Sendable {
