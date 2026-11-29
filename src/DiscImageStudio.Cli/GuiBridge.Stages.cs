@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using DiscImageStudio.BluRay;
 using DiscImageStudio.Cd;
 using DiscImageStudio.Core.Calibration;
@@ -88,6 +89,9 @@ internal static partial class GuiBridge
             RadialArcLengths = saved.RadialArcLengths,
         };
     }
+
+    private static bool SamePhoto(CalibrationPhotoSession? a, CalibrationPhotoSession? b) =>
+        a is not null && b is not null && JsonSerializer.Serialize(a, Json) == JsonSerializer.Serialize(b, Json);
 
     private static bool ResidualAccepted(double rms, double maximum) =>
         double.IsFinite(rms) && double.IsFinite(maximum) && rms <= 0.35 && maximum <= 0.8;

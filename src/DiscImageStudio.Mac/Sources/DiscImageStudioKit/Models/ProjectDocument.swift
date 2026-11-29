@@ -97,6 +97,9 @@ public struct ProjectGeometry: Codable, Equatable, Sendable {
     public var pitchLinear: Double
     public var pitchQuadratic: Double
     public var pitchCubic: Double
+    /// Set on Windows to write fewer sectors than the disc holds. Kept so a saved project
+    /// doesn't lose it; this app doesn't apply it when generating yet.
+    public var usableSectors: Int64?
 
     public init(
         innerRadiusMm: Double,
@@ -104,7 +107,8 @@ public struct ProjectGeometry: Codable, Equatable, Sendable {
         sectors: Int64,
         pitchLinear: Double = 0,
         pitchQuadratic: Double = 0,
-        pitchCubic: Double = 0
+        pitchCubic: Double = 0,
+        usableSectors: Int64? = nil
     ) {
         self.innerRadiusMm = innerRadiusMm
         self.outerRadiusMm = outerRadiusMm
@@ -112,6 +116,7 @@ public struct ProjectGeometry: Codable, Equatable, Sendable {
         self.pitchLinear = pitchLinear
         self.pitchQuadratic = pitchQuadratic
         self.pitchCubic = pitchCubic
+        self.usableSectors = usableSectors
     }
 
     // The pitch terms have defaults in C#, so files may omit them.
@@ -123,6 +128,7 @@ public struct ProjectGeometry: Codable, Equatable, Sendable {
         pitchLinear = try c.decodeIfPresent(Double.self, forKey: .pitchLinear) ?? 0
         pitchQuadratic = try c.decodeIfPresent(Double.self, forKey: .pitchQuadratic) ?? 0
         pitchCubic = try c.decodeIfPresent(Double.self, forKey: .pitchCubic) ?? 0
+        usableSectors = try c.decodeIfPresent(Int64.self, forKey: .usableSectors)
     }
 }
 
@@ -166,6 +172,11 @@ public struct ProjectOutputs: Codable, Equatable, Sendable {
     public var volumeLabel: String
     public var interleave: Bool
     public var filesAtOuterRing: Bool
+    // Windows-only DVD and disc-edge settings, kept so a saved project doesn't lose them.
+    // This app doesn't apply them when generating yet.
+    public var dvdReadCompatibility: Bool?
+    public var outerRingBleed: Bool?
+    public var dvdReadCompatibilityMode: String?
 
     public init(
         outputPath: String = "",
@@ -191,6 +202,9 @@ public struct ProjectOutputs: Codable, Equatable, Sendable {
         volumeLabel = try c.decode(String.self, forKey: .volumeLabel)
         interleave = try c.decode(Bool.self, forKey: .interleave)
         filesAtOuterRing = try c.decodeIfPresent(Bool.self, forKey: .filesAtOuterRing) ?? false
+        dvdReadCompatibility = try c.decodeIfPresent(Bool.self, forKey: .dvdReadCompatibility)
+        outerRingBleed = try c.decodeIfPresent(Bool.self, forKey: .outerRingBleed)
+        dvdReadCompatibilityMode = try c.decodeIfPresent(String.self, forKey: .dvdReadCompatibilityMode)
     }
 }
 

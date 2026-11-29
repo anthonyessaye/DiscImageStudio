@@ -83,14 +83,30 @@ final class EngineIntegrationTests: XCTestCase {
         }
     }
 
+    /// Windows can set these, and a project the Mac app saves must not lose them.
+    func testWindowsOnlyProjectSettingsSurviveASave() async throws {
+        let file = directory.appendingPathComponent("windows.discproj")
+        var original = document(.dvd, ProjectGeometry(innerRadiusMm: 24, outerRadiusMm: 58, sectors: 2_295_104, usableSectors: 2_294_000))
+        original.outputs.dvdReadCompatibility = true
+        original.outputs.outerRingBleed = true
+        original.outputs.dvdReadCompatibilityMode = "write-safe-strong-v1"
+        try original.save(to: file)
+        _ = try await runner.capture(["gui-project-validate", "--input", file.path])
+        let loaded = try ProjectDocument.load(from: file)
+        XCTAssertEqual(loaded.geometry.usableSectors, 2_294_000)
+        XCTAssertEqual(loaded.outputs.dvdReadCompatibility, true)
+        XCTAssertEqual(loaded.outputs.outerRingBleed, true)
+        XCTAssertEqual(loaded.outputs.dvdReadCompatibilityMode, "write-safe-strong-v1")
+    }
+
     func testEngineRejectsAnInvalidProjectWithItsOwnMessage() async throws {
         let file = directory.appendingPathComponent("bad.discproj")
-        try document(.dvd, ProjectGeometry(innerRadiusMm: 24, outerRadiusMm: 58, sectors: 15)).save(to: file)
+        try document(.bd, ProjectGeometry(innerRadiusMm: 24, outerRadiusMm: 58, sectors: 33)).save(to: file)
         do {
             _ = try await runner.capture(["gui-project-validate", "--input", file.path])
-            XCTFail("A DVD sector count that isn't a multiple of 16 should be rejected.")
+            XCTFail("A Blu-ray sector count that isn't a multiple of 32 should be rejected.")
         } catch let failure as CLIFailure {
-            XCTAssertTrue(failure.message.contains("16"), failure.message)
+            XCTAssertTrue(failure.message.contains("32"), failure.message)
             XCTAssertFalse(failure.message.hasPrefix("error:"))
         }
     }
@@ -658,12 +674,14 @@ final class EngineIntegrationTests: XCTestCase {
 
         // A real engine failure, from the file through to the sentence the user reads.
         let file = directory.appendingPathComponent("bad.discproj")
-        try document(.dvd, ProjectGeometry(innerRadiusMm: 24, outerRadiusMm: 58, sectors: 15)).save(to: file)
+        try document(.bd, ProjectGeometry(innerRadiusMm: 24, outerRadiusMm: 58, sectors: 33)).save(to: file)
         do {
             _ = try await runner.capture(["gui-project-validate", "--input", file.path])
             XCTFail("Expected a validation failure.")
         } catch let failure as CLIFailure {
-            XCTAssertEqual(text.translate(failure.message), "A DVD's sector count must be a multiple of 16.")
+            let translated = text.translate(failure.message)
+            XCTAssertNotEqual(translated, failure.message, "the engine's message has a translation")
+            XCTAssertTrue(translated.contains("multiple of 32"), translated)
         }
     }
 }

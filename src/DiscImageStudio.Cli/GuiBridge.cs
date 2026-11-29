@@ -428,11 +428,14 @@ internal static partial class GuiBridge
                 BluRayParameters(p);
                 break;
             case CalibrationDiscKind.Dvd:
-                DvdOptions(p).Validate();
+                new DvdStreamingOptions(checked((uint)p.Sectors), p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
+                    PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic,
+                    UsableSectors: p.UsableSectors is { } usable ? checked((uint)usable) : null).Validate();
                 break;
             default:
                 new CdDiscParameters(p.InnerRadiusMm, p.OuterRadiusMm, p.Sectors, p.LinearDensity,
-                    PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic).Validate();
+                    PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic,
+                    UsableSectors: p.UsableSectors).Validate();
                 break;
         }
     }
@@ -440,14 +443,23 @@ internal static partial class GuiBridge
     private static BluRayDiscParameters BluRayParameters(CalibrationParameters p)
     {
         BluRayDiscParameters disc = new(checked((uint)p.Sectors), 1, p.InnerRadiusMm, p.OuterRadiusMm,
-            PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic);
+            PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic,
+            UsableSectors: p.UsableSectors is { } usable ? checked((uint)usable) : null);
         disc.Validate();
         return disc;
     }
 
-    private static DvdStreamingOptions DvdOptions(CalibrationParameters p) => new(checked((uint)p.Sectors),
-        p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
-        PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic);
+    /// <summary>The DVD recipe frozen in the target, including Windows' usable-sector and read
+    /// compatibility settings, exactly as the Windows calibration page passes it.</summary>
+    private static DvdStreamingOptions DvdOptions(CalibrationTarget target)
+    {
+        CalibrationParameters p = target.Parameters;
+        return new(checked((uint)p.Sectors), p.InnerRadiusMm, p.OuterRadiusMm, p.LinearDensity, 0,
+            PitchLinear: p.PitchLinear, PitchQuadratic: p.PitchQuadratic, PitchCubic: p.PitchCubic,
+            ReadCompatibility: p.DvdReadCompatibility,
+            UsableSectors: p.UsableSectors is { } usable ? checked((uint)usable) : null,
+            ReadCompatibilityMode: target.EffectiveDvdReadCompatibilityMode);
+    }
 
     private static object CalibrationInfo(Options options)
     {
@@ -488,9 +500,13 @@ internal static partial class GuiBridge
         CalibrationSession session = CalibrationSessionJson.Load(path);
         SaveRequest request = JsonSerializer.Deserialize<SaveRequest>(File.ReadAllText(options.Require("request")), Json)
             ?? throw new ArgumentException("The save request is empty.");
+        CalibrationPhotoSession? photo = KeepWindowsMeasurements(session, request.Photo);
         CalibrationSession updated = session with
         {
-            Photo = KeepWindowsMeasurements(session, request.Photo),
+            Photo = photo,
+            // Windows restores a confirmed fit as already approved, so it may only outlive a save
+            // that changed nothing it was confirmed against.
+            ConfirmedFit = SamePhoto(session.Photo, photo) ? session.ConfirmedFit : null,
             FitOptions = FitOptions(session, request.RadiusRangeMm, request.AutoRange, request.FitDvdPitch),
         };
         string destination = options.Optional("output") is { } output ? Path.GetFullPath(output) : path;
@@ -637,16 +653,13 @@ internal static partial class GuiBridge
                 {
                     BluRayDiscParameters disc = BluRayParameters(p);
                     using FileStream output = new(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    BluRayStreamingGenerator.GenerateToStream(output, new BluRayStreamingOptions(disc, 0, disc.TotalSectors),
+                    BluRayStreamingGenerator.GenerateToStream(output, new BluRayStreamingOptions(disc, 0, disc.OutputSectors),
                         BluRayPatternMapping(target, disc), progress: null, cancellationToken: token);
                     break;
                 }
                 default:
-                {
-                    using FileStream output = new(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    DvdStreamingGenerator.GeneratePattern(target, output, DvdOptions(p), cancellationToken: token);
+                    DvdImageGenerator.GenerateCalibration(target, staged, DvdOptions(target), token);
                     break;
-                }
             }
             token.ThrowIfCancellationRequested();
             string sessionFile = Path.ChangeExtension(staged, ".calibration.json");
@@ -667,7 +680,7 @@ internal static partial class GuiBridge
     {
         uint start = checked((uint)target.Parameters.DrawingStartSector);
         uint end = target.Parameters.DrawingEndSectorExclusive == 0
-            ? disc.TotalSectors
+            ? disc.OutputSectors
             : checked((uint)target.Parameters.DrawingEndSectorExclusive);
         if (target.HasWideAddressBands)
             return new BluRayPatternRangeMapping(disc, start, end, target.WideBandSectorRanges, target.Parameters.BluRayInvertMapping,
