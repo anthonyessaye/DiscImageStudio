@@ -6,11 +6,19 @@ import Foundation
 public final class EngineText: @unchecked Sendable {
     private var exact: [String: String] = [:]
     private var patterns: [(regex: NSRegularExpression, english: String)] = []
+    private var patternIndexes: [String: Int] = [:]
 
+    /// Later catalogs win. The Mac catalog goes last in a shared folder, so its wording doesn't
+    /// depend on the order the file system lists files in.
     public init(catalogDirectories: [URL]) {
         for directory in catalogDirectories {
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-            for file in files where file.pathExtension == "json" {
+            let ordered = files.sorted { first, second in
+                let firstIsMac = first.lastPathComponent == "engine-messages.json"
+                let secondIsMac = second.lastPathComponent == "engine-messages.json"
+                return firstIsMac == secondIsMac ? first.lastPathComponent < second.lastPathComponent : secondIsMac
+            }
+            for file in ordered where file.pathExtension == "json" {
                 guard let data = try? Data(contentsOf: file),
                       let catalog = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]]
                 else { continue }
@@ -48,7 +56,10 @@ public final class EngineText: @unchecked Sendable {
         let pattern = holes.stringByReplacingMatches(
             in: escaped, range: NSRange(escaped.startIndex..., in: escaped), withTemplate: "(.+?)"
         )
-        if let regex = try? NSRegularExpression(pattern: "^\(pattern)$", options: .dotMatchesLineSeparators) {
+        if let index = patternIndexes[pattern] {
+            patterns[index].english = english
+        } else if let regex = try? NSRegularExpression(pattern: "^\(pattern)$", options: .dotMatchesLineSeparators) {
+            patternIndexes[pattern] = patterns.count
             patterns.append((regex, english))
         }
     }

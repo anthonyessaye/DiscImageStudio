@@ -295,6 +295,20 @@ final class EngineTextTests: XCTestCase {
         XCTAssertEqual(text.translate("需要 1,024 字节，实际 7。"), "Need 1,024 bytes, found 7.")
     }
 
+    /// The app bundles both catalogs in one folder, and both can define the same message.
+    func testMacCatalogWinsOverSharedCatalogsInTheSameFolder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        for (name, english) in [("Zebra.json", "shared"), ("engine-messages.json", "mac"), ("Alpha.json", "shared")] {
+            let json = #"{"固定。": {"en": "\#(english)"}, "数量 {0:N0}。": {"en": "\#(english) {0:N0}"}, "数量 {0} 个。": {"en": "other {0}"}}"#
+            try json.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let text = EngineText(catalogDirectories: [directory])
+        XCTAssertEqual(text.translate("固定。"), "mac")
+        XCTAssertEqual(text.translate("数量 7。"), "mac 7")
+    }
+
     func testLeavesUnknownMessagesAlone() throws {
         XCTAssertEqual(try catalog("{}").translate("未知"), "未知")
     }
