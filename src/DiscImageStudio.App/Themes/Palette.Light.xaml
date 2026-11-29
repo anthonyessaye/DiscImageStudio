@@ -67,6 +67,7 @@
     <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#0F000000" />
     <SolidColorBrush x:Key="BackdropBrush" Color="#66000000" />
     <SolidColorBrush x:Key="PrimaryGlowBrush" Color="#4D2569CC" />
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#4D2569CC" />
     <SolidColorBrush x:Key="WarningSoftBrush" Color="#1FB45309" />
     <SolidColorBrush x:Key="WarningBorderBrush" Color="#66B45309" />
     <SolidColorBrush x:Key="WarningTextBrush" Color="#8A5205" />
@@ -96,6 +97,7 @@
     <SolidColorBrush x:Key="DiscGuideBrush" Color="#5571717A" />
     <SolidColorBrush x:Key="DiscMaskBrush" Color="#66000000" />
     <SolidColorBrush x:Key="DiscSelectionBrush" Color="{StaticResource PrimaryColor}" />
+    <SolidColorBrush x:Key="DiscDataRegionBrush" Color="#662569CC" />
     <SolidColorBrush x:Key="CalibrationPhotoBackdropBrush" Color="#D9DADE" />
     <SolidColorBrush x:Key="CalibrationCaptionBrush" Color="#E6FFFFFF" />
     <SolidColorBrush x:Key="CalibrationEdgeBrush" Color="#0B66D0" />

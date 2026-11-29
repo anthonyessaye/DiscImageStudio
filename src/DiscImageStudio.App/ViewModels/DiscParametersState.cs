@@ -5,6 +5,7 @@ using DiscImageStudio.BluRay;
 using DiscImageStudio.Cd;
 using DiscImageStudio.Core;
 using DiscImageStudio.Core.Calibration;
+using DiscImageStudio.Iso;
 using DiscImageStudio.Services;
 using DiscImageStudio.Dvd;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,6 +18,7 @@ namespace DiscImageStudio.ViewModels;
 /// </summary>
 public partial class DiscParametersState : ObservableObject
 {
+    private const string DefaultCdVolumeLabel = "CD_IMAGE";
     private const string DefaultDvdVolumeLabel = "DISC_IMAGE";
     private const string DefaultBluRayVolumeLabel = "BD_IMAGE";
 
@@ -73,6 +75,7 @@ public partial class DiscParametersState : ObservableObject
     [ObservableProperty] private string _cdPitchQuadratic = "0";
     [ObservableProperty] private string _cdPitchCubic = "0";
     [ObservableProperty] private string _cdSectors = "359849";
+    [ObservableProperty] private string _cdUsableSectors = string.Empty;
     [ObservableProperty] private string _cdPreviewSize = "1600";
     [ObservableProperty] private string _cdSamplesPerSector = "16";
     [ObservableProperty] private bool _cdInterleave = true;
@@ -81,7 +84,10 @@ public partial class DiscParametersState : ObservableObject
         nameof(CdOutputLabel), nameof(CdOutputHint))]
     private string _cdDataDirectory = string.Empty;
     [ObservableProperty] private bool _cdFilesAtOuterRing;
-    [ObservableProperty] private string _cdVolumeLabel = "CD_IMAGE";
+    // Outer-ring bleed pulls the data area's outer edge inward to ~95% of the medium's
+    // standard capacity, leaving the poorest-quality outermost ring unwritten (issue 312).
+    [ObservableProperty] private bool _cdOuterRingBleed;
+    [ObservableProperty] private string _cdVolumeLabel = DefaultCdVolumeLabel;
 
     // Second parameter set of the live preview page's calibration mode: the disc the reader
     // follows, as opposed to the generated geometry above. It is preview-only and never
@@ -100,7 +106,11 @@ public partial class DiscParametersState : ObservableObject
     [ObservableProperty] private string _dvdOutputPath = string.Empty;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDvdFiles))] private string _dvdDataDirectory = string.Empty;
     [ObservableProperty] private bool _dvdFilesAtOuterRing;
+    [ObservableProperty] private bool _dvdOuterRingBleed;
+    [ObservableProperty] private bool _dvdReadCompatibility;
+    [ObservableProperty] private string _dvdReadCompatibilityMode = DvdReadCompatibilityModes.Current;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DvdPitchSummary), nameof(DvdActualPitchSummary))] private string _dvdTotalSectors = "2295104";
+    [ObservableProperty] private string _dvdUsableSectors = string.Empty;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DvdPitchSummary))] private string _dvdInnerRadius = "24.0";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DvdPitchSummary))] private string _dvdOuterRadius = "58.0";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DvdPitchSummary))] private string _dvdPitchLinear = "0";
@@ -124,8 +134,10 @@ public partial class DiscParametersState : ObservableObject
     [ObservableProperty] private string _bdOutputPath = string.Empty;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasBluRayFiles))] private string _bdDataDirectory = string.Empty;
     [ObservableProperty] private bool _bdFilesAtOuterRing;
+    [ObservableProperty] private bool _bdOuterRingBleed;
     [ObservableProperty] private string _bdVolumeLabel = DefaultBluRayVolumeLabel;
     [ObservableProperty] private string _bdTotalSectors = "12219392";
+    [ObservableProperty] private string _bdUsableSectors = string.Empty;
     [ObservableProperty] private string _bdInnerRadius = "24.0";
     [ObservableProperty] private string _bdOuterRadius = "58.0";
     [ObservableProperty] private string _bdPitchLinear = "0";
@@ -221,6 +233,24 @@ public partial class DiscParametersState : ObservableObject
 
     partial void OnCdDataDirectoryChanged(string value) => NormalizeCdOutputFormat();
 
+    // The audio format (.wav or .raw) last chosen for the CD output, restored when the
+    // output returns from a data-disc ISO to an audio track.
+    private string _cdAudioExtension = ".wav";
+
+    /// <summary>Takes the audio format from the project being opened (its saved output path),
+    /// so neither the previous project's choice nor an unchanged path string leaks through.</summary>
+    internal void ResetCdAudioFormat(string? projectOutputPath)
+        => _cdAudioExtension = Path.GetExtension(projectOutputPath?.Trim() ?? string.Empty)
+            .Equals(".raw", StringComparison.OrdinalIgnoreCase) ? ".raw" : ".wav";
+
+    partial void OnCdOutputPathChanged(string value)
+    {
+        string extension = Path.GetExtension(value.Trim());
+        if (extension.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".raw", StringComparison.OrdinalIgnoreCase))
+            _cdAudioExtension = extension.ToLowerInvariant();
+    }
+
     internal void NormalizeCdOutputFormat()
     {
         string output = CdOutputPath.Trim();
@@ -233,7 +263,7 @@ public partial class DiscParametersState : ObservableObject
         }
         else if (!HasCdFiles && extension.Equals(".iso", StringComparison.OrdinalIgnoreCase))
         {
-            CdOutputPath = Path.ChangeExtension(output, ".wav");
+            CdOutputPath = Path.ChangeExtension(output, _cdAudioExtension);
         }
     }
 
@@ -290,6 +320,128 @@ public partial class DiscParametersState : ObservableObject
 
     public IReadOnlyList<BluRayDiscPreset> BluRayPresets => _bluRayPresets;
 
+    /// <summary>Resolved writable capacity for generation, preview and burn. The outer-ring
+    /// bleed cap applies here so every recording path shares it; persistence and calibration
+    /// pass <paramref name="applyOuterRingBleed"/> = false to keep the underlying limit.</summary>
+    public long GetUsableSectors(OpticalDiscFamily family, bool applyOuterRingBleed = true)
+    {
+        string usableText = family == OpticalDiscFamily.Dvd ? DvdUsableSectors
+            : family == OpticalDiscFamily.BluRay ? BdUsableSectors : CdUsableSectors;
+        long total = ParameterParser.ParsePositiveLong(TotalSectorsText(family), L.T("总扇区数"));
+        long resolved = ParseUsableSectors(family, total, usableText);
+        if (applyOuterRingBleed && ShouldApplyOuterRingBleed(family))
+            resolved = Math.Min(resolved, OuterRingBleedCap(family, total));
+        return resolved;
+    }
+
+    private string TotalSectorsText(OpticalDiscFamily family)
+        => family == OpticalDiscFamily.Dvd ? DvdTotalSectors
+            : family == OpticalDiscFamily.BluRay ? BdTotalSectors : CdSectors;
+
+    /// <summary>Usable count to adopt from a generated artifact's sidecar. The sidecar records
+    /// the effective output, so with bleed enabled it carries the 95% cap; adopting that value
+    /// would bake the preference into the raw limit and stop a later toggle from restoring the
+    /// full capacity. Keep the raw limit when the sidecar value is exactly the cap for its
+    /// total. <paramref name="filesAtOuterRing"/> comes from the sidecar: the state still
+    /// holds the previous layout while adoption runs.</summary>
+    internal long ResolveAdoptedUsableSectors(OpticalDiscFamily family, long metadataTotal,
+        long? metadataUsable, bool filesAtOuterRing)
+    {
+        long effective = metadataUsable ?? metadataTotal;
+        if (metadataUsable is not { } incoming
+            || !filesAtOuterRing
+            || !BleedEnabled(family)
+            || incoming != OuterRingBleedCap(family, metadataTotal))
+        {
+            return effective;
+        }
+
+        try
+        {
+            long currentTotal = ParameterParser.ParsePositiveLong(TotalSectorsText(family), L.T("总扇区数"));
+            // A sidecar from a different disc still records that disc's capped output; keep
+            // the raw limit the metadata total implies instead of its bleed cap.
+            long raw = currentTotal == metadataTotal
+                ? GetUsableSectors(family, applyOuterRingBleed: false)
+                : ResolveUsableSectors(family, metadataTotal);
+            return raw > incoming ? raw : effective;
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
+        {
+            return effective;
+        }
+    }
+
+    private bool BleedEnabled(OpticalDiscFamily family) => family switch
+    {
+        OpticalDiscFamily.Dvd => DvdOuterRingBleed,
+        OpticalDiscFamily.BluRay => BdOuterRingBleed,
+        _ => CdOuterRingBleed,
+    };
+
+    /// <summary>Bleed only concerns sidecar files written to the outer ring; a stale placement
+    /// flag with no folder, an inner-ring layout or pure artwork must keep the full capacity.</summary>
+    private bool ShouldApplyOuterRingBleed(OpticalDiscFamily family) => family switch
+    {
+        OpticalDiscFamily.Dvd => HasDvdFiles && DvdFilesAtOuterRing && DvdOuterRingBleed,
+        OpticalDiscFamily.BluRay => HasBluRayFiles && BdFilesAtOuterRing && BdOuterRingBleed,
+        _ => HasCdFiles && CdFilesAtOuterRing && CdOuterRingBleed,
+    };
+
+    internal const int OuterRingBleedPercent = 95;
+
+    /// <summary>95% of the standard capacity, rounded down to the family's write alignment.</summary>
+    internal static long OuterRingBleedCap(OpticalDiscFamily family, long total)
+    {
+        int alignment = family == OpticalDiscFamily.Dvd ? 16 : family == OpticalDiscFamily.BluRay ? 32 : 1;
+        long capped = total * OuterRingBleedPercent / 100;
+        return capped / alignment * alignment;
+    }
+
+    internal static long ParseUsableSectors(OpticalDiscFamily family, long total, string text)
+        => ResolveUsableSectors(family, total, string.IsNullOrWhiteSpace(text) ? null
+            : ParameterParser.ParsePositiveLong(text, L.T("可用扇区数")));
+
+    internal static long ResolveUsableSectors(OpticalDiscFamily family, long total, long? usable = null)
+    {
+        long resolved = family switch
+        {
+            OpticalDiscFamily.Dvd => DvdDiscPreset.ResolveUsableSectors(checked((uint)total),
+                usable is { } dvd ? checked((uint)dvd) : null),
+            OpticalDiscFamily.BluRay => BluRayDiscPreset.ResolveUsableSectors(checked((uint)total),
+                usable is { } bd ? checked((uint)bd) : null),
+            _ => CdDiscPreset.ResolveUsableSectors(total, usable),
+        };
+        int alignment = family == OpticalDiscFamily.Dvd ? 16 : family == OpticalDiscFamily.BluRay ? 32 : 1;
+        if (resolved <= 0 || resolved > total || resolved % alignment != 0)
+            throw new ArgumentException(L.F($"可用扇区数必须大于 0、不超过总扇区数，且是 {alignment} 的倍数。"));
+        return resolved;
+    }
+
+    /// <summary>Trims the label for the selected family and supplies the placeholder when it
+    /// is empty. CD/DVD labels live in Joliet's 32-byte UCS-2 field, so anything longer than
+    /// 16 characters is rejected instead of being silently cut at write time. Blu-ray uses
+    /// UDF and keeps its wider label.</summary>
+    internal string ResolveVolumeLabel(OpticalDiscFamily family)
+    {
+        if (family == OpticalDiscFamily.BluRay)
+        {
+            string bluRayLabel = BdVolumeLabel.Trim();
+            return bluRayLabel.Length == 0 ? DefaultBluRayVolumeLabel : bluRayLabel;
+        }
+
+        bool dvd = family == OpticalDiscFamily.Dvd;
+        string label = (dvd ? DvdVolumeLabel : CdVolumeLabel).Trim();
+        if (label.Length == 0) return dvd ? DefaultDvdVolumeLabel : DefaultCdVolumeLabel;
+        if (label.Length > Iso9660ImageWriter.MaximumJolietVolumeLabelCharacters)
+        {
+            throw new ArgumentException(
+                L.F($"卷标最长 {Iso9660ImageWriter.MaximumJolietVolumeLabelCharacters} 个字符（Joliet 标准）。"));
+        }
+
+        return label;
+    }
+
     /// <summary>
     /// Loads built-in + user presets (LoadBuiltIn + LoadOrCreate + Merge). Throws when the
     /// JSON cannot be parsed; the caller keeps the previously valid lists in that case.
@@ -344,7 +496,8 @@ public partial class DiscParametersState : ObservableObject
     /// so hand-edited catalogs still explain each entry. The id carries a timestamp plus a
     /// random suffix so two saves within the same second stay distinct. Refreshing uses
     /// <see cref="LoadPresets"/> on purpose: it swaps the lists without re-applying the
-    /// selected preset, so the open project's live values are never overwritten. Throws when
+    /// selected preset. Project settings can explicitly apply the newly saved preset with
+    /// <paramref name="applyPreset"/> after the write succeeds. Throws when
     /// the name is blank or the JSON cannot be read or written; the caller surfaces the
     /// message.
     /// </summary>
@@ -357,13 +510,17 @@ public partial class DiscParametersState : ObservableObject
         double pitchLinear = 0,
         double pitchQuadratic = 0,
         double pitchCubic = 0,
-        bool invertMapping = false)
+        bool invertMapping = false,
+        long? usableSectors = null,
+        bool applyPreset = false)
     {
         string name = displayName.Trim();
         if (name.Length == 0)
         {
             throw new ArgumentException(L.T("请填写预设名称。"), nameof(displayName));
         }
+
+        long usable = ResolveUsableSectors(family, sectors, usableSectors);
 
         EnsurePresetsJsonExists();
         DiscPresetJsonDocument user = DiscPresetJsonStore.Load(_discPresetJsonPath);
@@ -395,7 +552,8 @@ public partial class DiscParametersState : ObservableObject
                         outerRadiusMm,
                         PitchLinear: pitchLinear,
                         PitchQuadratic: pitchQuadratic,
-                        PitchCubic: pitchCubic),
+                        PitchCubic: pitchCubic,
+                        UsableSectors: checked((uint)usable)),
                 ],
             },
             OpticalDiscFamily.BluRay => user with
@@ -412,7 +570,8 @@ public partial class DiscParametersState : ObservableObject
                         innerRadiusMm,
                         outerRadiusMm,
                         invertMapping,
-                        PitchLinear: pitchLinear, PitchQuadratic: pitchQuadratic, PitchCubic: pitchCubic),
+                        PitchLinear: pitchLinear, PitchQuadratic: pitchQuadratic, PitchCubic: pitchCubic,
+                        UsableSectors: checked((uint)usable)),
                 ],
             },
             _ => user with
@@ -428,13 +587,29 @@ public partial class DiscParametersState : ObservableObject
                         sectors,
                         innerRadiusMm,
                         outerRadiusMm,
-                        PitchLinear: pitchLinear, PitchQuadratic: pitchQuadratic, PitchCubic: pitchCubic),
+                        PitchLinear: pitchLinear, PitchQuadratic: pitchQuadratic, PitchCubic: pitchCubic,
+                        UsableSectors: usable),
                 ],
             },
         };
 
         DiscPresetJsonStore.Save(_discPresetJsonPath, updated);
         LoadPresets();
+        if (applyPreset)
+        {
+            switch (family)
+            {
+                case OpticalDiscFamily.Dvd:
+                    ApplyDvdDiscPreset(DvdPresets.Single(preset => preset.Id == id));
+                    break;
+                case OpticalDiscFamily.BluRay:
+                    ApplyBluRayDiscPreset(BluRayPresets.Single(preset => preset.Id == id));
+                    break;
+                default:
+                    ApplyCdDiscPreset(CdPresets.Single(preset => preset.Id == id));
+                    break;
+            }
+        }
         return displayName;
     }
 
@@ -489,7 +664,8 @@ public partial class DiscParametersState : ObservableObject
                 value.DisplayNameResourceKey,
                 value.DescriptionResourceKey,
                 Contributor: value.Contributor,
-                PitchLinear: value.PitchLinear, PitchQuadratic: value.PitchQuadratic, PitchCubic: value.PitchCubic))
+                PitchLinear: value.PitchLinear, PitchQuadratic: value.PitchQuadratic, PitchCubic: value.PitchCubic,
+                UsableSectors: value.UsableSectors))
             .ToList();
         cdPresets.Add(ManualCdPreset);
 
@@ -508,7 +684,8 @@ public partial class DiscParametersState : ObservableObject
                 PitchLinear: value.PitchLinear,
                 PitchQuadratic: value.PitchQuadratic,
                 PitchCubic: value.PitchCubic,
-                Contributor: value.Contributor))
+                Contributor: value.Contributor,
+                UsableSectors: value.UsableSectors))
             .ToList();
         dvdPresets.Add(ManualDvdPreset);
 
@@ -523,7 +700,8 @@ public partial class DiscParametersState : ObservableObject
                     1,
                     value.InnerRadiusMm,
                     value.OuterRadiusMm,
-                    PitchLinear: value.PitchLinear, PitchQuadratic: value.PitchQuadratic, PitchCubic: value.PitchCubic),
+                    PitchLinear: value.PitchLinear, PitchQuadratic: value.PitchQuadratic, PitchCubic: value.PitchCubic,
+                    UsableSectors: value.UsableSectors),
                 value.InvertMapping,
                 Contributor: value.Contributor))
             .ToList();
@@ -577,9 +755,9 @@ public partial class DiscParametersState : ObservableObject
     /// file edited on disk must not change the parameters of the running project.</summary>
     public void Relocalize()
     {
-        string cdId = SelectedCdPreset.Id;
-        string dvdId = SelectedDvdPreset.Id;
-        string bluRayId = SelectedBluRayPreset.Id;
+        CdDiscPreset cd = SelectedCdPreset;
+        DvdDiscPreset dvd = SelectedDvdPreset;
+        BluRayDiscPreset bd = SelectedBluRayPreset;
         try
         {
             LoadPresets();
@@ -590,9 +768,9 @@ public partial class DiscParametersState : ObservableObject
             // not turn into a preset-load failure.
         }
 
-        ApplyCdDiscPreset(_cdPresets.FirstOrDefault(preset => preset.Id == cdId) ?? ManualCdPreset, writeGeometry: false);
-        ApplyDvdDiscPreset(_dvdPresets.FirstOrDefault(preset => preset.Id == dvdId) ?? ManualDvdPreset, writeGeometry: false);
-        ApplyBluRayDiscPreset(_bluRayPresets.FirstOrDefault(preset => preset.Id == bluRayId) ?? ManualBluRayPreset, writeGeometry: false);
+        ApplyCdDiscPreset(_cdPresets.FirstOrDefault(preset => preset.Id == cd.Id) ?? ManualCdPreset, writeGeometry: false);
+        ApplyDvdDiscPreset(_dvdPresets.FirstOrDefault(preset => preset.Id == dvd.Id) ?? ManualDvdPreset, writeGeometry: false);
+        ApplyBluRayDiscPreset(_bluRayPresets.FirstOrDefault(preset => preset.Id == bd.Id) ?? ManualBluRayPreset, writeGeometry: false);
         OnPropertyChanged(nameof(ToneSummary));
         OnPropertyChanged(nameof(CdOutputLabel));
         OnPropertyChanged(nameof(CdOutputHint));
@@ -603,6 +781,7 @@ public partial class DiscParametersState : ObservableObject
     // Only the four generation fields per disc family switch the preset to "custom"
     // when edited by hand, matching the previous TextChanged subscriptions.
     partial void OnCdSectorsChanged(string value) => OnCdParameterEdited(presetField: true);
+    partial void OnCdUsableSectorsChanged(string value) => OnCdParameterEdited(presetField: true);
     partial void OnCdPitchLinearChanged(string value) => OnCdParameterEdited(presetField: true);
     partial void OnCdPitchQuadraticChanged(string value) => OnCdParameterEdited(presetField: true);
     partial void OnCdPitchCubicChanged(string value) => OnCdParameterEdited(presetField: true);
@@ -613,6 +792,7 @@ public partial class DiscParametersState : ObservableObject
     partial void OnCdOuterRadiusChanged(string value) => OnCdParameterEdited(presetField: true);
 
     partial void OnDvdTotalSectorsChanged(string value) => OnDvdParameterEdited(presetField: true);
+    partial void OnDvdUsableSectorsChanged(string value) => OnDvdParameterEdited(presetField: true);
 
     partial void OnDvdInnerRadiusChanged(string value) => OnDvdParameterEdited(presetField: true);
 
@@ -623,6 +803,7 @@ public partial class DiscParametersState : ObservableObject
     partial void OnDvdPitchCubicChanged(string value) => OnDvdParameterEdited(presetField: true);
 
     partial void OnBdTotalSectorsChanged(string value) => OnBluRayParameterEdited();
+    partial void OnBdUsableSectorsChanged(string value) => OnBluRayParameterEdited();
     partial void OnBdPitchLinearChanged(string value) => OnBluRayParameterEdited();
     partial void OnBdPitchQuadraticChanged(string value) => OnBluRayParameterEdited();
     partial void OnBdPitchCubicChanged(string value) => OnBluRayParameterEdited();
@@ -700,11 +881,13 @@ public partial class DiscParametersState : ObservableObject
             if (writeGeometry && !preset.IsCustom)
             {
                 CdSectors = preset.Sectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                CdUsableSectors = preset.ResolvedUsableSectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 CdInnerRadius = FormatPresetNumber(preset.InnerRadiusMm);
                 CdOuterRadius = FormatPresetNumber(preset.OuterRadiusMm);
                 CdPitchLinear = FormatPresetNumber(preset.PitchLinear);
                 CdPitchQuadratic = FormatPresetNumber(preset.PitchQuadratic);
                 CdPitchCubic = FormatPresetNumber(preset.PitchCubic);
+                SynchronizePreviewGeometry(OpticalDiscFamily.CompactDisc);
             }
         }
         finally
@@ -724,11 +907,13 @@ public partial class DiscParametersState : ObservableObject
             if (writeGeometry && !preset.IsCustom)
             {
                 DvdTotalSectors = preset.TotalSectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                DvdUsableSectors = preset.ResolvedUsableSectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 DvdInnerRadius = FormatPresetNumber(preset.InnerRadiusMm);
                 DvdOuterRadius = FormatPresetNumber(preset.OuterRadiusMm);
                 DvdPitchLinear = FormatPresetNumber(preset.PitchLinear);
                 DvdPitchQuadratic = FormatPresetNumber(preset.PitchQuadratic);
                 DvdPitchCubic = FormatPresetNumber(preset.PitchCubic);
+                SynchronizePreviewGeometry(OpticalDiscFamily.Dvd);
             }
         }
         finally
@@ -749,17 +934,47 @@ public partial class DiscParametersState : ObservableObject
             {
                 BluRayDiscParameters geometry = preset.CreateParameters();
                 BdTotalSectors = geometry.TotalSectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                BdUsableSectors = preset.ResolvedUsableSectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 BdInnerRadius = FormatPresetNumber(geometry.InnerRadiusMm);
                 BdOuterRadius = FormatPresetNumber(geometry.OuterRadiusMm);
                 BdPitchLinear = FormatPresetNumber(geometry.PitchLinear);
                 BdPitchQuadratic = FormatPresetNumber(geometry.PitchQuadratic);
                 BdPitchCubic = FormatPresetNumber(geometry.PitchCubic);
                 BdInvertMapping = preset.InvertMapping;
+                SynchronizePreviewGeometry(OpticalDiscFamily.BluRay);
             }
         }
         finally
         {
             _isApplyingDiscPreset = previous;
+        }
+    }
+
+    internal void SynchronizePreviewGeometry(OpticalDiscFamily family)
+    {
+        switch (family)
+        {
+            case OpticalDiscFamily.Dvd:
+                DvdActualInnerRadius = DvdInnerRadius;
+                DvdActualOuterRadius = DvdOuterRadius;
+                DvdActualPitchLinear = DvdPitchLinear;
+                DvdActualPitchQuadratic = DvdPitchQuadratic;
+                DvdActualPitchCubic = DvdPitchCubic;
+                break;
+            case OpticalDiscFamily.BluRay:
+                BdActualInnerRadius = BdInnerRadius;
+                BdActualOuterRadius = BdOuterRadius;
+                BdActualPitchLinear = BdPitchLinear;
+                BdActualPitchQuadratic = BdPitchQuadratic;
+                BdActualPitchCubic = BdPitchCubic;
+                break;
+            default:
+                CdActualInnerRadius = CdInnerRadius;
+                CdActualOuterRadius = CdOuterRadius;
+                CdActualPitchLinear = CdPitchLinear;
+                CdActualPitchQuadratic = CdPitchQuadratic;
+                CdActualPitchCubic = CdPitchCubic;
+                break;
         }
     }
 

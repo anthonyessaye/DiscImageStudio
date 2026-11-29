@@ -1,6 +1,6 @@
 <div align="center">
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [Türkçe](README.tr.md) | [Español](README.es.md) | **Čeština**
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [Türkçe](README.tr.md) | [Español](README.es.md) | **Čeština** | [Português (Brasil)](README.pt-BR.md)
 
 ![Banner](docs/images/DiscImageStudio_Banner_2.png)
 
@@ -15,6 +15,10 @@ Disc Image Studio je multiplatformní nástroj pro generování a vypalování 
 ![Příspěvky vítány](https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
+<a href="https://trendshift.io/repositories/332271?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-332271" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/332271" alt="JiaFeiMiao-K-Cat%2FDiscImageStudio | Trendshift" width="250" height="55"/></a>
+
+<a href="https://discord.gg/rHkD2g7ufH"><img alt="Připojte se ke komunitě Disc Image Studio na Discordu" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+
 </div>
 
 > Český překlad README · [Originál](README.en.md). Podrobná dokumentace je dostupná v původních jazycích.
@@ -23,9 +27,11 @@ Disc Image Studio je multiplatformní nástroj pro generování a vypalování 
 
 ## Výsledky
 
-![](docs/images/case1.jpg)
-
-![](docs/images/case2.jpg)
+<p align="center">
+  <img src="docs/images/case1.jpg" alt="Ukázka potisku disku" height="300">
+  <a href="https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/issues/61"><img src="docs/images/case-community-61.jpg" alt="Ukázka potisku disku od komunity (Issue #61)" height="300"></a>
+  <img src="docs/images/case2.jpg" alt="Ukázka potisku disku" height="300">
+</p>
 
 ---
 
@@ -45,7 +51,7 @@ Disc Image Studio převádí obrázek na data, která splňují omezení fyzick�
 
 ## Rychlý start
 
-Ve Windows stáhněte a spusťte `win-x64.exe`. V Linuxu nebo macOS stáhněte **experimentální CLI** archiv odpovídající vašemu procesoru, rozbalte jej a spusťte `./disc-image-studio --help`. Každý balíček vydání obsahuje runtime .NET. [Vydání na GitHubu](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/releases)
+Ve Windows x64 stáhněte a spusťte soubor končící na `win-x64.exe`; ve Windows 11 ARM64 zvolte nativní verzi končící na `win-arm64.exe`. V Linuxu nebo macOS stáhněte **experimentální CLI** archiv odpovídající vašemu procesoru, rozbalte jej a spusťte `./disc-image-studio --help`. Každý balíček vydání obsahuje runtime .NET. [Vydání na GitHubu](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/releases)
 
 ### 1. Vytvoření projektu
 
@@ -69,7 +75,7 @@ Přímé vypalování je experimentální. Používejte pouze testovací média,
 - **Podpora DVD**: Podporuje jakékoli DVD. Exportuje obrazy ISO.
 - **Podpora Blu-ray**: Podporuje jakýkoli jednovrstvý BD-R 25 GB v režimu pouhého kreslení a se soubory UDF 2.01. Viz [ADDING_BLURAY.md](docs/ADDING_BLURAY.md).
 - **Soubory na disku**: U CD, DVD a Blu-ray můžete vybrat složku a umístit její soubory na vnitřní nebo vnější okruh přímo na stránce Návrh, případně tato nastavení upravit na stránce Export. Nastavení se ukládá s projektem.
-- **Náhled oblasti souborů**: Projekce návrhu hybridních disků a zpětné čtení výstupu zvýrazňují oblast souborů včetně systému souborů žlutě.
+- **Náhled oblasti souborů**: Projekce návrhu hybridních disků a zpětné čtení výstupu zvýrazňují oblast souborů včetně systému souborů modře.
 - **Schémata šedi podle média**: CD i DVD používají dvě černo-bílé úrovně: `0D / AA` pro CD a `A5 / 92` v prokládané doméně DVD. Viz [PHYSICAL_MODEL_AUDIT.md](docs/PHYSICAL_MODEL_AUDIT.md).
 - **Nástroj pro dithering šedi**: Samostatný program dokáže zpracovat zdrojový obrázek na dvouúrovňový černo-bílý PNG `0/255`. Podporuje otevírání nebo přetahování zdrojových obrázků, náhledy vedle sebe a bezztrátový export PNG. Viz [návod k použití a sestavení](tools/FourLevelDither/README.md).
 - **Předvolby disků**: Vestavěné parametry disků pokrývají několik značek CD, DVD a BD. Můžete také přispět vlastními kalibrovanými daty; viz [údržba předvoleb](docs/DISC_PRESETS.md).
@@ -93,7 +99,7 @@ Postup a parametry najdete v [průvodci asistovanou kalibrací](docs/CALIBRATI
 
 ## Požadavky na systém a hardware
 
-- Desktopová aplikace vyžaduje Windows 10 2004 (2004/20H1, 19041) nebo novější, případně Windows 11.
+- Desktopová aplikace x64 vyžaduje Windows 10 2004 (2004/20H1, 19041) nebo novější, případně Windows 11. Verze ARM64 vyžaduje Windows 11. Nativní CI pro ARM64 zahrnuje softwarové autotesty a snímky GUI; vypalování fyzických disků zatím nebylo ověřeno.
 - Sestavení: .NET 10 SDK (`global.json` uzamyká 10.0.x). Nesamostatná GUI sestavená ze zdrojového kódu vyžaduje .NET 10 Windows Desktop Runtime. Vydaný EXE obsahuje runtime, takže samostatná instalace .NET není nutná.
 - Přímé vypalování vyžaduje vypalovací mechaniku CD / DVD / BD rozpoznanou systémem Windows a prázdné médium. BD-R vyžaduje prázdný jednovrstvý disk podporující sekvenční zápis.
 
@@ -203,7 +209,7 @@ Společné komponenty kódování CD také vycházejí z [ECMA-130, 2. vydání
 
 ## Soukromí a bezpečnost
 
-- Disc Image Studio nepřistupuje k síti, nenahrává soubory ani neshromažďuje telemetrii. Viz [zásady ochrany soukromí](PRIVACY.md).
+- Kromě ruční kontroly aktualizací na stránce O aplikaci Disc Image Studio nepřistupuje k síti, nenahrává soubory ani neshromažďuje telemetrii. Viz [zásady ochrany soukromí](PRIVACY.md).
 - Bezpečnostní problémy nezveřejňujte ve veřejných issue. Postupujte podle [bezpečnostních zásad](SECURITY.md) a použijte soukromé hlášení na GitHubu.
 
 ## Přispívání

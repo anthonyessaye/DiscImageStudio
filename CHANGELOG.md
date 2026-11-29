@@ -2,6 +2,124 @@
 
 ## Unreleased
 
+## [1.7.0] - 2026-11-27
+
+### 中文
+
+- CD-RW 流式刻录可在确认后快速擦除已写入的盘片。程序复查盘片为空白且可刻录后继续写入，该流程已通过实盘测试。
+- 流式刻录新增完成后自动弹出盘片的选项。CD-RW、DVD±RW 和 BD-RE 可在擦除或格式化前查询刻录速度。
+- 流式刻录支持无备用区的单层 BD-RE 绘图，并新增威宝 BD-RE (43614) 实测预设。光驱信息页可显示 CD 和蓝光介质标识。
+- 新增威宝 CD-RW (43480) 实测内置预设。ATIP 为 `97m34s23f`，圈码为 `31CA0203`，共 359,849 个扇区，其中 359,847 个可写。
+- 新增威宝 DVD-RW (43284 / 43285) 实测内置预设。MID 为 `MCC 01RW4X`，圈码为 `CD2260-DVRW-E47B2`，共 2,297,888 个扇区。
+- 新增威宝 DVD+RW (94520 / 95043) 实测内置预设。MID 为 `MKM A02`，圈码为 `CC5410-DVRW-Q47H`。
+- 新增铼德 Excellent X DVD+RW 4× 内置预设（MID `RITEK-004-48`，圈码 `VW47H-01062`）：内半径 23.941751 mm、外半径 58.143818 mm、2,295,104 扇区，三项轨距系数取自[讨论 #191](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/discussions/191)。该盘片已完成一次整盘 DVD+RW 覆写刻录。
+- 键盘可达性补全：阶段条、标定步骤手风琴、标题栏窗口按钮、侧边栏导航项与返回／工程头按钮现在可以获得键盘焦点；侧边栏项支持 Enter／空格激活；新增 Ctrl+1..5 按侧栏顺序切换工作区（设计／导出／刻录／预览／标定）。
+- 术语统一：标定工作区在侧边栏、页头、阶段条与相关提示中统一为「标定」（原页头作「辅助标定」）；删除 Xaml.Calibration2／ProjectSettings2／FitToWindow2 三个重复文案键。
+- 设置窗口在有未保存修改时关闭会先弹出保存／放弃／取消确认，不再因 Esc 或关闭按钮静默丢弃修改。
+- 修复右上角信息弹窗（toast）无法手动关闭的问题：toast 宿主此前整体命中测试不可见，而 WPF 会把命中测试不可见元素的全部后代强制为不可见，导致关闭按钮收不到点击；现在点击关闭按钮可立即关闭弹窗，不必等待自动过期。
+- 统一键盘焦点指示：新增 FocusRingBrush 令牌与共享焦点环，按钮、复选框、单选框、下拉项、滑杆、侧边栏导航项、阶段条与标题栏按钮在键盘聚焦时显示同一主色圆角环；文本框／下拉框保留自身聚焦光晕并停用系统虚线框，不再混用两套焦点样式。
+
+- 修复两类静默失败：应用宿主捕获调度器未处理异常与未观察的任务异常，写入任务日志并以错误 toast 提示，单个操作失败不再可能直接退出进程；「清空最近工程」现在需要确认，避免一次点击清掉全部记录。
+- 刻录按钮禁用时在按钮上直接说明原因（任务运行中／正在准备／未选刻录机／未勾选确认）；错误与警告 toast 分别停留 15 与 10 秒（原为 6 秒）；「?」帮助提示支持键盘聚焦并在聚焦时显示同一提示，同时写入 `AutomationProperties.HelpText` 供读屏使用。
+- 补齐 7 个本地化目录（标定校验错误、工程校验信息、标定拟合诊断、可用扇区、标定弹窗、工作流、标定介质）缺失的繁体中文、日语、西班牙语、土耳其语与捷克语译文共约 990 条；这些语言在相应页面不再回退到英文。
+
+- DVD 兼容性（实验性）改用 #188 的 WriteSafe，提供三档，启用时默认第 1 档。DVD 导出、流式刻录和新标定靶使用所选档位，已有标定靶和镜像继续识别各自的配方。较强的档位可能降低深色对比度或在区间边缘留下亮度变化。
+- Windows 便携版启用单文件压缩，减小 EXE 下载体积。CI 单独运行耗时的标定边界测试，并合并重复的 DVD 校验。
+- 新增巴西葡萄牙语 README 和英文标定指南及教程。
+
+### English
+
+- Streaming burns can quick-erase a used CD-RW after confirmation. Recording resumes after the app verifies that the disc is blank and writable. The workflow was tested on physical media.
+- Added an option to eject the disc after a successful streaming burn. Write speeds can be queried before erasing or formatting CD-RW, DVD±RW, and BD-RE media.
+- Added streaming drawing burns on single-layer BD-RE without spare areas and a measured preset for Verbatim BD-RE (43614). Drive information can display CD and Blu-ray media identifiers.
+- Added a measured built-in preset for Verbatim CD-RW (43480) with 359,849 total sectors, 359,847 writable sectors, ATIP `97m34s23f`, and ring code `31CA0203`.
+- Added a measured built-in preset for Verbatim DVD-RW (43284 / 43285) with 2,297,888 sectors, MID `MCC 01RW4X`, and ring code `CD2260-DVRW-E47B2`.
+- Added a measured built-in preset for Verbatim DVD+RW (94520 / 95043) with MID `MKM A02` and ring code `CC5410-DVRW-Q47H`.
+- Added a built-in preset for the RiTEK Excellent X DVD+RW 4× (MID `RITEK-004-48`, ring code `VW47H-01062`): inner radius 23.941751 mm, outer radius 58.143818 mm, 2,295,104 sectors, with the three track-pitch coefficients contributed in [Discussion #191](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/discussions/191). The same disc completed one full-disc DVD+RW overwrite burn.
+- Keyboard accessibility: the stage rail, the calibration step accordion, the title-bar window buttons, the sidebar navigation items and the back/project-header buttons now take keyboard focus; sidebar items activate with Enter/Space; Ctrl+1..5 switches workspaces in sidebar order (design, export, burn, preview, calibration).
+- Terminology: the calibration workspace is now consistently called "Calibration" across the sidebar, page header, stage rail and related hints (the page header previously read "auxiliary calibration"); removed the duplicated Xaml.Calibration2/ProjectSettings2/FitToWindow2 catalog keys.
+- The settings window now shows a save/discard/cancel confirmation before closing with unsaved edits instead of silently discarding them on Escape or the close button.
+- Fixed the top-right toast notifications not being dismissible by hand: the toast host was hit-test-invisible, and WPF forces IsHitTestVisible=false onto every descendant of a hit-test-invisible element, so the close button never received clicks; clicking the close button now dismisses the toast immediately instead of waiting for the timeout.
+- Unified keyboard focus indication: a new FocusRingBrush token and a shared focus ring now appear around buttons, check boxes, radio buttons, combo items, sliders, sidebar navigation items, the stage rail and the title-bar buttons on keyboard focus; text boxes and combo boxes keep their own focus glow and opt out of the system dotted rectangle, so two focus styles no longer mix.
+
+- Fix two classes of silent failure: the application host catches unhandled dispatcher exceptions and unobserved task exceptions, writes them to the job log and shows an error toast, so one failing operation can no longer take down the process; clearing the recent-projects list now asks for confirmation.
+- The disabled burn button explains its missing precondition on itself (job running / preparing / no recorder selected / confirmation unchecked); error and warning toasts stay visible for 15 and 10 seconds respectively (previously 6); the "?" help hint is keyboard-focusable, shows the same tooltip on focus and exposes `AutomationProperties.HelpText` for screen readers.
+- Filled about 990 missing Traditional Chinese, Japanese, Spanish, Turkish and Czech translations in seven localization catalogs (calibration validation errors, project validation messages, calibration fit diagnostics, usable sectors, calibration popups, workflows, calibration media); those languages no longer fall back to English on the affected pages.
+
+- DVD compatibility (experimental) now uses WriteSafe from #188 with three selectable levels. Enabling the option defaults to level 1. DVD export, streaming burns and new calibration targets use the selection, while existing targets and images retain their original recipe. Stronger settings can reduce dark-area contrast or leave a brightness change at the zone boundaries.
+- Enabled single-file compression to reduce the download size of Windows portable EXEs. CI runs slow calibration boundary tests separately and consolidates duplicate DVD checks.
+- Added a Brazilian Portuguese README and English calibration guide and tutorial.
+
+## [1.6.0] - 2026-11-15
+
+### 中文
+
+- Windows 设计页新增 `.svg` 矢量图导入（支持「导入图片」筛选器及资源管理器拖拽，单文件上限 32 MiB）。引入纯托管 IL 的 `SharpVectors.Wpf` `1.8.6`（`BSD-3-Clause` 及随包 MIT 声明已并入 `THIRD-PARTY-NOTICES.txt`），导入与工程打开均在后台线程解码并冻结为 WPF 矢量 `DrawingImage`，画布排版、缩略图与工程异步预加载均以 `ImageSource` 保留矢量表示并保持 `viewBox` 比例与留白，仅在 `DesignComposer.Render` 生成预览或导出 PNG 时一次性栅格化；解析器禁用 DTD、限制嵌套深度、图元数量、实体与文档长度、忽略外部资源引用，将文字转为几何路径并过滤无可见图元的空白画布。跨平台 CLI 与底层介质编码模块不变。
+- Windows 应用宿主设置 `CetCompat=false`，作为 #229 所报启动失败的兼容性处理；这会降低该应用进程的硬件影子栈保护，不修改系统级安全设置。受影响原机上的启动结果仍待验证。
+- 新增 Windows ARM64 自包含单文件 EXE；Windows x64 与 ARM64 分别在原生 runner 上构建并对最终发布文件执行自检、音轨生成和 GUI 截图检查，Release 复用这些已测试制品。ARM64 使用 Windows 11，CI 仅覆盖软件检查，尚未验证实盘刻录。
+- 设计页支持从资源管理器拖入单张或多张图片，沿用导入按钮的图层适配和错误提示。忙碌时禁用导入，文件夹和不支持的文件会被忽略。
+- 预览失败时清除上一张预览图及其导出入口，状态行和占位区保留失败原因。切换界面语言会翻译错误提示，失败画面保持清空。
+- 设计页占用区引导改用 CD、DVD、BD 的真实布局规划器，并按可用（可写）容量计算，包含文件系统元数据、逐文件扇区取整与对齐；与 #96 的碎片化放置共用与图片无关的元数据预留。外圈放置文件时同时标出内圈元数据，支持多个环形区域。文件夹或盘片参数变化后延迟合并计算，图片编辑不再触发重算。
+- 设计页的占用区引导改用主题蓝色，提高不透明度，并显示在图层和选择框上方，以便在浅色图片上辨认。
+- 影调和预览页的文件区域叠加层和图例也使用主题蓝色。影调页图例移至设计画布左下角，腾出右侧空间。
+- 设计页图层卡片移除上移、下移和删除按钮。可拖拽排序，通过行菜单或 Delete 键删除。随盘文件选择按钮改为「浏览…」。
+- 移除「显示数据占用区」开关，蓝色引导始终显示。
+- 项目侧边栏新增只读光驱与介质卡片，显示光驱型号、固件、介质类型、容量、写入状态和速度。连接多台光驱时可以切换查看，刻录期间暂停探测。光驱卡片取代侧边栏手动折叠按钮。
+- 随盘文件位于外圈时，可打开「外缘出血」，将有效容量限制在总扇区数约 95% 并按介质写入单位向下对齐。该设置适用于 CD、DVD 和 BD 的布局、预览、导出及刻录，工程和标定沿用原始容量。
+- 修复调整盘片参数时，设计合成与实时预览、影调预览并发访问同一个临时文件导致的共享冲突。
+- 生成 CD／DVD 数据盘 ISO 时校验卷标长度：超过 Joliet 的 16 个字符会在写入前报错，不再静默截断；导出页的卷标输入限制为 16 个字符并显示提示，蓝光 UDF 卷标不受影响。
+- 关于页在 GitHub 按钮左侧新增「检查更新」：从上游 GitHub Release 的 `latest.json` 获取正式版信息，按当前处理器架构下载便携 EXE，核对长度与 SHA-256 后替换并重启；替换失败或新版本启动即退出时恢复旧 EXE，应用目录不可写时提示手动下载。更新包与清单未签名，完整性只相对发布清单有意义。
+- 新增默认关闭的「允许覆写已写入的 DVD±RW」刻录选项。确认后，已使用的 DVD-RW 会先快速擦除再按空白盘刻录，已使用的 DVD+RW 会复用现有格式直接覆写。DVD+RW 在首次格式化后不会再回到 IMAPI 的空白（`BLANK`）状态：擦除只替换盘上内容，`IDiscFormat2Data` 始终报告 `OVERWRITE_ONLY`，旧版本因此会一直以「DVD 不是空白盘」拒绝再次刻录。勾选后刻录请求设置 `IDiscFormat2Data::ForceOverwrite`，由 IMAPI 从 LBA 0 整盘覆写；容量检查改用盘片总扇区数，写入前仍要求盘片处于可覆写状态，一次性 DVD-R／DVD+R 继续只接受空白盘。确认对话框会说明覆写将清除旧内容。实盘验证：MATSHITA DVD+-RW UJ8B1（固件 D.03）配 RITEK DVD+RW，2,295,104 扇区，2.4×，事件流 `StartLba=0`、`LastWrittenLba=2,295,103`，写入 1,500,173 ms 后正常关闭会话，盘面图案可见；尚未执行读回比对，也没有其他设备或盘片的数据。
+- CD 音轨读回预览接受 WAVE_FORMAT_EXTENSIBLE 封装的 44.1 kHz、16 位立体声 PCM WAV（不少编辑软件这样导出）；浮点、24 位和多声道仍然拒绝。
+- CD 输出格式：加入随盘文件使输出变为 ISO 后，再去掉随盘文件时恢复为之前选择的 .raw 或 .wav，不再一律变成 .wav；打开工程时按该工程保存的输出路径决定，不沿用上一个工程的选择。
+
+### English
+
+- Added `.svg` vector artwork import to the Windows design workspace (supported in the artwork picker and drag-and-drop, capped at 32 MiB per file). Using pure managed IL `SharpVectors.Wpf` `1.8.6` (BSD 3-Clause and bundled MIT notices added to `THIRD-PARTY-NOTICES.txt`), SVGs decode off the UI thread into frozen WPF `DrawingImage` instances and flow through interactive import, layer state, thumbnails, and project background preloading as `ImageSource`, preserving vector edges and explicit `viewBox` whitespace until a single rasterization pass in `DesignComposer.Render` for preview or export PNGs. Parsing disallows DTDs and caps element nesting depth, element count, and entity and document sizes, ignores external resource references, converts text to geometry, and rejects blank SVGs with no visible drawing primitives. The cross-platform CLI and disc encoding modules remain unchanged.
+- Set `CetCompat=false` on the Windows application host as a compatibility workaround for the startup failure reported in #229. This reduces hardware shadow-stack protection for this application process without changing system-wide security settings. Startup on the affected original machine still needs verification.
+- Add a self-contained single-file Windows ARM64 EXE. Windows x64 and ARM64 builds run on native runners and check the final executables with self-tests, audio-track generation and GUI snapshots; releases reuse those tested artifacts. ARM64 uses Windows 11. CI covers software checks only; physical disc burning on ARM64 remains unverified.
+- Import one or multiple images by dragging files from Explorer onto the design page, using the same layer fitting and failure messages as the import button. Folders and unrelated files are ignored, and imports are disabled while a job is running.
+- Any failed preview now clears the previous picture and its export entry; the status line and placeholder keep only the failure reason. Switching the UI language re-words the failure without restoring the old image.
+- The design guide now uses the real CD, DVD and BD layout planners with the usable (writable) sector count, including filesystem metadata, per-file sector rounding and alignment. It shares the image-independent metadata reserve with the fragmented placement in #96. Outer-ring files also mark their inner metadata, and multiple annuli are supported. Folder or disc parameter edits are debounced and coalesced; artwork edits no longer recompute the guide.
+- The design canvas guide is now theme blue and is drawn above every layer and selection adorner. Its opacity is raised so bright artwork can no longer hide it.
+- The tone and preview pages now use the same theme blue for their file-region overlay and legend. The tone panel's legend moved to the design canvas bottom-left corner, so it no longer consumes right-rail height.
+- Removed the move-up, move-down, and delete buttons from the design layer card. Reordering stays on drag, and deletion remains available from the row menu and the Del key. The disc-file picker buttons now read "Browse…".
+- Removed the "Show data occupancy area" toggle; the blue guide is always visible.
+- Add a read-only drive and media card to the project sidebar with the recorder model, firmware, medium type, capacity, write state and speeds. Select a recorder when several are connected. Polling pauses during burning. The card replaces the manual sidebar collapse button.
+- Turn on outer-ring bleed when disc files are on the outer ring to cap usable capacity at approximately 95% of the total sectors, rounded down to the medium's write alignment. The setting applies to layout, preview, export and burning for CD, DVD and BD. Projects and calibration retain the original capacity.
+- Fix file-sharing failures when design compositing, live preview and tone preview access the same temporary file after disc parameters change.
+- Validate volume-label length when generating CD/DVD data ISOs: labels longer than Joliet's 16 characters now fail before writing instead of being silently truncated. The export page limits label input to 16 characters with a hint; Blu-ray UDF labels are unaffected.
+- Add "Check for updates" to the About page, left of the GitHub button. It reads the stable release manifest (`latest.json`) from upstream GitHub Releases, downloads the portable EXE for the current processor architecture, verifies its length and SHA-256, then replaces the running file and restarts. A failed replacement, or a new build that exits during startup, restores the old EXE; a non-writable application folder prompts a manual download. The manifest and EXE remain unsigned, so integrity only holds relative to the published manifest.
+- Added an opt-in "allow overwriting a used DVD±RW" burn option. After confirmation, a used DVD-RW is quick-erased and burned as blank media, while a used DVD+RW is overwritten using its existing format. A DVD+RW never returns to IMAPI's `BLANK` state after its first format: erasing only replaces the disc contents, `IDiscFormat2Data` keeps reporting `OVERWRITE_ONLY`, and previous versions therefore always refused the disc with "DVD is not blank". With the option enabled the burn request sets `IDiscFormat2Data::ForceOverwrite` so IMAPI rewrites the disc from LBA 0, the capacity check uses the disc's total sector count, and the write still requires an overwritable media state; write-once DVD-R/DVD+R remain blank-only. The confirmation dialog explains that overwriting erases the previous contents. Physical validation: MATSHITA DVD+-RW UJ8B1 (firmware D.03) with a RITEK DVD+RW, 2,295,104 sectors at 2.4×; the event stream reported `StartLba=0` and `LastWrittenLba=2,295,103`, the write returned after 1,500,173 ms and the session closed normally, with a visible drawing on the disc. Read-back comparison and data for other drives or media are still pending.
+- CD track read-back preview accepts WAVE_FORMAT_EXTENSIBLE 44.1 kHz 16-bit stereo PCM WAVs, as several editors export them; float, 24-bit and multichannel files are still rejected.
+- CD output format: removing the disc files after they turned the output into an ISO restores the .raw or .wav chosen before instead of always .wav; opening a project takes the format from that project's saved output path, not from the previous project.
+
+## [1.5.0] - 2026-11-07
+
+### 中文
+
+- 工程切换盘片预设时同步高级预览的实测半径和三项轨距系数；在工程设置中保存预设后立即应用并选中新条目，后续取消窗口不撤销该次保存。标定记录可保存已确认的拟合结果，重开后恢复所选候选及设置，同时保留照片对应的原刻录参数。
+- 分离盘片几何总扇区数与可用扇区数，补齐内置预设；旧预设缺字段时 CD 预留 2 扇区、DVD 保守预留 608 扇区，显式可用值不重复扣减。设计、预览和导出使用可用区域，流式刻录在布局前按实际可写容量限制输出并保持 DVD 16／BD 32 扇区对齐；标定读盘同时保留几何与可写容量，混合镜像按输出长度安排文件及尾部元数据。移除 CD 隐式允许超出 DAO 边界 3 扇区的容差，写前严格遵守设备报告的 lead-out 上限。新建 CD 粗标会检查最外侧固定测量边界是否完整可写；BD 预览缓存有效外半径，避免缩小容量时逐像素重复解算几何。
+- 将详细刻录诊断扩展到 DVD 和 BD：共同记录构建环境、光驱固件、物理盘片类型及空白状态；DVD 记录容量、缓冲保护／封盘设置和阶段耗时，BD 记录 profile、格式化状态、轨道与可写地址及刷新／封盘／释放耗时。失败前缓存源流与设备上下文，保留 BD 底层真实 SCSI sense；DVD 高层接口未提供的 sense 明确记为不可用。
+- 补充 CD 音轨／数据盘 DAO 刻录诊断：记录构建版本、系统、光驱固件、实际盘片类型与写前空白状态、子通道及速度设置、容量余量、阶段耗时、生成与主机缓冲状态；导入区事件快照每两秒最多记录一次。失败上下文在清理前保存，不额外查询故障设备；明确标注 IMAPI 未提供失败命令的 SCSI sense。
+- 统一 CD、DVD、BD 的影调预览为 512×512：记录区外与中心孔使用透明遮罩，取消固定裁切，并按实际文件布局标黄文件及文件系统区域。CD 显示适配记录外半径，保留生成时的图片采样比例；修改文件夹、卷标和内外圈位置会自动刷新。
+- 修复 CD 数据盘 DAO 子码沿用音轨 ADR3/ISRC 包的问题：按扇区位置重建完整 ADR1 时间包并重算 CRC，覆盖预间隙、数据区与导出区；保留原有 TOC、ADR1/ADR2 和 P/R-W 处理。补充边界、两种子通道格式及音轨输出逐字节不变的回归。
+- 新增默认关闭的「DVD 读取兼容性（实验性）」选项；根据 #90 的全盘读回反馈，当前配方改为 `periodic-9b-16-v1`：每扇区固定每 16 字节将归属于绘图的非 `A5/9B` 扰码字节改为 `9B`，纯白扇区改变 128 字节，不叠加旧段首规则。文件、透明区域及绘图范围外保持不变；旧 sidecar 继续可读，已有标靶保留原配方，新标靶使用新规则。盘面纹理和对比度可能变化，仍需更多光驱与盘片反馈；CD／BD 不变。
+- 按 ECMA-267 修正 DVD EFMPlus 模型在状态 3/4 下的副 SY6 同步码，纠正精确编码及 DSV/边界回放；补充完整同步码标准向量和实际编码回归。
+- 修正 DVD 数据帧 EDC 计算中重复补 32 位零的问题，使校验字节及后续 ECC/调制回放符合标准；补充独立多项式长除法和完整数据帧向量检查。
+
+### English
+
+- Synchronize advanced preview radii and cubic pitch coefficients when applying a project preset. Saving a preset in project settings immediately applies and selects it, even if the dialog is later cancelled. Calibration records retain confirmed fitting results and restore the selected candidate and setup while preserving the photographed disc's original generation parameters.
+- Separate geometry sector counts from usable capacity and populate built-in presets. Legacy presets without a usable value reserve 2 CD sectors or a conservative 608 DVD sectors; explicit limits are never reduced twice. Artwork, previews and exports follow the usable region. Streaming burns constrain layouts to the current writable capacity, aligned to 16 DVD sectors or 32 BD sectors. Calibration reads retain both counts, and filesystem layouts keep files and trailing metadata within the output length. Remove the implicit 3-sector CD DAO overburn allowance so the final check strictly enforces the reported lead-out limit. Reject new CD coarse targets whose outer fixed measurement edge cannot fit, and cache the usable radius during BD previews to avoid solving geometry for every pixel.
+- Extended detailed burn diagnostics to DVD and BD, sharing build/runtime, recorder firmware, physical media type and blank-state reporting. DVD adds capacity, buffer/closure settings and phase timings; BD adds profile, format state, track/writable-address data and flush/close/release timings. Source and device context are cached before cleanup, preserving real BD command-level SCSI sense and explicitly marking sense unavailable through the high-level DVD API.
+- Added CD audio/data DAO diagnostics for the build, OS, recorder firmware, reported physical media type and pre-write blank state, subchannel and speed settings, capacity margin, phase timings and producer/host-buffer state. Lead-in event snapshots are throttled to at most one every two seconds. Failure context is retained before cleanup without querying the failing device; unavailable command-level SCSI sense is explicitly identified.
+- Unified CD, DVD and BD tone previews at 512×512, with transparent masks outside the recording area and inside the centre hole. Removed the fixed crop and highlighted file and filesystem regions from the actual layout plans. CD previews fit the recording radius while preserving the generator's source-image scale; folder, volume-label and inner/outer placement changes refresh automatically.
+- Fixed CD data-disc DAO subcode retaining audio ADR3/ISRC packets. Rebuild complete ADR1 timing packets and CRCs from the sector position in the pregap, program area and lead-out, while retaining existing TOC, ADR1/ADR2 and P/R-W handling. Added boundary, subchannel-format and byte-for-byte audio-output regression coverage.
+- Added the opt-in “DVD read compatibility (experimental)” option. Following the full-disc readback feedback in #90, the current `periodic-9b-16-v1` recipe replaces owned scrambled drawing bytes other than `A5/9B` with `9B` at fixed 16-byte intervals: 128 changes per entirely white sector, without the old run-start rule. Files, alpha-excluded bytes and bytes outside the drawing range are preserved. Legacy sidecars remain readable; existing calibration targets retain their original recipe and new targets use the new rule. Texture and contrast may change, and more drive/media feedback is needed. CD/BD are unchanged.
+- Corrected the DVD EFMPlus model's secondary SY6 code for states 3/4 to match ECMA-267, fixing exact encoding and DSV/boundary replay. Added standard vectors for all sync codes and an encoded-output regression.
+- Fixed an extra 32 zero bits in the DVD data-frame EDC calculation, correcting the checksum and subsequent ECC/modulation replay. Added independent polynomial-division checks and complete data-frame vectors.
+
 ## [1.4.2] - 2026-11-06
 
 ### 中文

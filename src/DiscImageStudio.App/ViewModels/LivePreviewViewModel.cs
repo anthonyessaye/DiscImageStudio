@@ -32,6 +32,7 @@ public partial class LivePreviewViewModel : ObservableObject
     private readonly DispatcherTimer _livePreviewTimer;
     private readonly DiscParametersState _state;
     private readonly ShellViewModel _shell;
+    private readonly InFlightTaskTracker _inFlightRefreshes = new();
 
     /// <summary>Exposed for the view's two-way bindings to the shared parameters.</summary>
     public DiscParametersState State => _state;
@@ -60,6 +61,7 @@ public partial class LivePreviewViewModel : ObservableObject
     private bool _livePreviewRefreshRunning;
     private bool _livePreviewRefreshPending;
     private bool _isLivePreviewReady;
+    private bool _windowClosed;
     private bool _suppressDiscTypeAutoUpdate;
     private bool _suppressPreviewModeAutoUpdate;
     private int _livePreviewRevision;
@@ -77,6 +79,9 @@ public partial class LivePreviewViewModel : ObservableObject
     // Failure line of the most recent refresh, kept for the same reason: a switch must
     // re-word the error rather than replace it with the idle hint.
     private string? _livePreviewFailure;
+    // Message the failure toast last carried: refreshes re-run on every parameter
+    // change, so the same broken input must not stack identical notices.
+    private string? _toastedPreviewFailure;
     private string? _calibratedTrackPath;
     private string? _calibratedIsoPath;
     private string? _calibratedBluRayPath;
@@ -262,6 +267,10 @@ public partial class LivePreviewViewModel : ObservableObject
             CdDiscParameters parameters = dataMetadata.Parameters;
             ToneProfile dataTone = dataMetadata.Tone.Normalized();
             _state.CdSectors = parameters.Sectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _state.CdUsableSectors = _state.ResolveAdoptedUsableSectors(
+                OpticalDiscFamily.CompactDisc, parameters.Sectors, parameters.OutputSectors,
+                dataMetadata.FilesAtOuterRing)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
             _state.CdInnerRadius = FormatNumber(parameters.InnerRadiusMm);
             _state.CdOuterRadius = FormatNumber(parameters.OuterRadiusMm);
             _state.CdPitchLinear = FormatNumber(parameters.PitchLinear);
@@ -290,7 +299,12 @@ public partial class LivePreviewViewModel : ObservableObject
             metadata.ToneLevels,
             metadata.ToneBrightness,
             metadata.ToneSrgbLinearization).Normalized();
-        if (state.CdSectors.Trim() == sectors
+        string adoptedUsable = state.ResolveAdoptedUsableSectors(
+            OpticalDiscFamily.CompactDisc, metadata.Sectors, metadata.UsableSectors,
+            filesAtOuterRing: false)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (state.CdUsableSectors.Trim() == adoptedUsable
+            && state.CdSectors.Trim() == sectors
             && state.CdInnerRadius.Trim() == innerRadius
             && state.CdOuterRadius.Trim() == outerRadius
             && state.CdPitchLinear.Trim() == FormatNumber(metadata.PitchLinear)
@@ -306,6 +320,7 @@ public partial class LivePreviewViewModel : ObservableObject
         }
 
         state.CdSectors = sectors;
+        state.CdUsableSectors = adoptedUsable;
         state.CdInnerRadius = innerRadius;
         state.CdOuterRadius = outerRadius;
         state.CdPitchLinear = FormatNumber(metadata.PitchLinear);
@@ -342,7 +357,12 @@ public partial class LivePreviewViewModel : ObservableObject
             System.Globalization.CultureInfo.InvariantCulture);
         string innerRadius = FormatNumber(metadata.InnerRadiusMm);
         string outerRadius = FormatNumber(metadata.OuterRadiusMm);
-        if (state.DvdTotalSectors.Trim() == totalSectors
+        string adoptedUsable = state.ResolveAdoptedUsableSectors(
+            OpticalDiscFamily.Dvd, metadata.TotalSectors, metadata.UsableSectors,
+            metadata.FilesAtOuterRing)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (state.DvdUsableSectors.Trim() == adoptedUsable
+            && state.DvdTotalSectors.Trim() == totalSectors
             && state.DvdInnerRadius.Trim() == innerRadius
             && state.DvdOuterRadius.Trim() == outerRadius
             && state.DvdPitchLinear.Trim() == FormatNumber(metadata.PitchLinear)
@@ -354,6 +374,7 @@ public partial class LivePreviewViewModel : ObservableObject
         }
 
         state.DvdTotalSectors = totalSectors;
+        state.DvdUsableSectors = adoptedUsable;
         state.DvdInnerRadius = innerRadius;
         state.DvdOuterRadius = outerRadius;
         state.DvdPitchLinear = FormatNumber(metadata.PitchLinear);
@@ -392,6 +413,10 @@ public partial class LivePreviewViewModel : ObservableObject
         string innerRadius = FormatNumber(metadata.InnerRadiusMm);
         string outerRadius = FormatNumber(metadata.OuterRadiusMm);
         state.BdTotalSectors = sectors;
+        state.BdUsableSectors = state.ResolveAdoptedUsableSectors(
+            OpticalDiscFamily.BluRay, metadata.TotalSectors, metadata.UsableSectors,
+            metadata.FilesAtOuterRing)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
         state.BdInnerRadius = innerRadius;
         state.BdOuterRadius = outerRadius;
         state.BdPitchLinear = FormatNumber(metadata.PitchLinear);
@@ -508,17 +533,14 @@ public partial class LivePreviewViewModel : ObservableObject
                 {
                     _livePreviewFailure = failure;
                     StatusText = L.F($"实时预览失败：{failure}");
+                    ResultPreviewPlaceholderText = StatusText;
                 }
             }
 
             return;
         }
 
-        if (_livePreviewFailure is { } failed)
-        {
-            StatusText = L.F($"实时预览失败：{failed}");
-        }
-        else if (_readyStatus is not null)
+        if (_readyStatus is not null)
         {
             StatusText = _readyStatus();
         }
@@ -557,10 +579,21 @@ public partial class LivePreviewViewModel : ObservableObject
             return;
         }
 
+        ClearResult();
+    }
+
+    /// <summary>Drops the rendered picture, its legend, its export source and its temporary
+    /// file. Every failed refresh routes through here first: a stale picture under an error
+    /// line claims the disc still carries what the previous run produced.</summary>
+    private void ClearResult()
+    {
+        HasFileRegionOverlay = false;
         ResultImage = null;
         HasResultImage = false;
         ResultPreviewPath = string.Empty;
         _downloadablePreview = false;
+        _readyStatus = null;
+        _livePreviewFailure = null;
         DownloadPreviewCommand.NotifyCanExecuteChanged();
         string? previousPath = _lastLivePreviewPath;
         _lastLivePreviewPath = null;
@@ -575,8 +608,47 @@ public partial class LivePreviewViewModel : ObservableObject
 
     private void SetLivePreviewFailure(Exception exception)
     {
+        ClearResult();
         _livePreviewFailure = exception.Message;
         StatusText = L.F($"实时预览失败：{exception.Message}");
+        ResultPreviewPlaceholderText = StatusText;
+    }
+
+    private void ReportPreviewFailure(int revision, CancellationToken cancellationToken,
+        Exception exception, Func<string> formatLog)
+    {
+        if (_windowClosed || cancellationToken.IsCancellationRequested || revision != _livePreviewRevision)
+        {
+            return;
+        }
+
+        SetLivePreviewFailure(exception);
+        _shell.AppendLog(formatLog());
+        ToastPreviewFailureOnce(exception.Message, ToastKind.Warning);
+    }
+
+    /// <summary>The failure also lands on the monitor card's status line, which a user
+    /// watching the picture misses; the toast makes it loud. A new message may toast
+    /// again — a success resets the dedupe so an intermittent breakage stays visible.</summary>
+    private void ToastPreviewFailureOnce(string message, ToastKind kind)
+    {
+        if (_toastedPreviewFailure == message)
+        {
+            return;
+        }
+
+        _toastedPreviewFailure = message;
+        _shell.ShowToast(L.T("实时预览失败"), message, kind);
+    }
+
+    /// <summary>An input problem detected before rendering starts (missing artifact, invalid
+    /// geometry). It clears the picture exactly like a thrown failure, but the message is not
+    /// kept for a language switch: it names the missing input rather than a broken pipeline.</summary>
+    private void SetLivePreviewUnavailable(string message)
+    {
+        ClearResult();
+        StatusText = message;
+        ResultPreviewPlaceholderText = message;
     }
 
     internal void Schedule()
@@ -584,7 +656,7 @@ public partial class LivePreviewViewModel : ObservableObject
         HasFileRegionOverlay = false;
         _readyStatus = null;
         _livePreviewFailure = null;
-        if (!_shell.IsWindowLoaded)
+        if (!_shell.IsWindowLoaded || _windowClosed)
         {
             return;
         }
@@ -599,6 +671,11 @@ public partial class LivePreviewViewModel : ObservableObject
 
     internal void RefreshNow()
     {
+        if (_windowClosed)
+        {
+            return;
+        }
+
         HasFileRegionOverlay = false;
         _readyStatus = null;
         _livePreviewFailure = null;
@@ -608,8 +685,17 @@ public partial class LivePreviewViewModel : ObservableObject
         _ = RefreshAsync();
     }
 
-    private async Task RefreshAsync()
+    internal Task WaitForPendingRefreshesAsync() => _inFlightRefreshes.WaitForAllAsync();
+
+    private Task RefreshAsync() => _inFlightRefreshes.Track(RefreshCoreAsync());
+
+    private async Task RefreshCoreAsync()
     {
+        if (_windowClosed)
+        {
+            return;
+        }
+
         if (_livePreviewRefreshRunning)
         {
             _livePreviewRefreshPending = true;
@@ -621,6 +707,11 @@ public partial class LivePreviewViewModel : ObservableObject
         {
             do
             {
+                if (_windowClosed)
+                {
+                    return;
+                }
+
                 HasFileRegionOverlay = false;
                 _readyStatus = null;
                 _livePreviewFailure = null;
@@ -639,12 +730,17 @@ public partial class LivePreviewViewModel : ObservableObject
                         break;
                 }
 
+                if (_windowClosed)
+                {
+                    return;
+                }
+
                 if (revision != _livePreviewRevision)
                 {
                     _livePreviewRefreshPending = true;
                 }
             }
-            while (_livePreviewRefreshPending && _shell.IsWindowLoaded);
+            while (_livePreviewRefreshPending && _shell.IsWindowLoaded && !_windowClosed);
         }
         finally
         {
@@ -680,12 +776,7 @@ public partial class LivePreviewViewModel : ObservableObject
                 out int samplesPerSector,
                 out string message))
         {
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -742,8 +833,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(L.F($"[{DateTime.Now:HH:mm:ss}] 实时预览失败：{exception}\n"));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => L.F($"[{DateTime.Now:HH:mm:ss}] 实时预览失败：{exception}\n"));
         }
         finally
         {
@@ -768,12 +859,7 @@ public partial class LivePreviewViewModel : ObservableObject
                 out ToneProfile tone,
                 out string message))
         {
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -784,7 +870,9 @@ public partial class LivePreviewViewModel : ObservableObject
         {
             outputPath = TempFiles.GetCacheFilePath($"cd-live-warp-{revision}.png");
             string dataDirectory = _state.CdDataDirectory.Trim();
-            string volumeLabel = _state.CdVolumeLabel.Trim();
+            string volumeLabel = dataDirectory.Length > 0
+                ? _state.ResolveVolumeLabel(OpticalDiscFamily.CompactDisc)
+                : string.Empty;
             bool filesAtOuterRing = _state.CdFilesAtOuterRing;
             CdDataLayoutPlan? plan = await StaWorker.RunAsync(() =>
             {
@@ -824,8 +912,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(L.F($"[{DateTime.Now:HH:mm:ss}] 实时预览失败：{exception}\n"));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => L.F($"[{DateTime.Now:HH:mm:ss}] 实时预览失败：{exception}\n"));
         }
         finally
         {
@@ -863,12 +951,7 @@ public partial class LivePreviewViewModel : ObservableObject
                 out IsoReadbackOptions options,
                 out string message))
         {
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -908,8 +991,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(JobDiagnostics.FormatLog($"DVD preview · {options}", exception));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => JobDiagnostics.FormatLog($"DVD preview · {options}", exception));
         }
         finally
         {
@@ -931,12 +1014,7 @@ public partial class LivePreviewViewModel : ObservableObject
                 out DvdHybridStreamingPlan? filePlan,
                 out string message))
         {
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -973,8 +1051,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(JobDiagnostics.FormatLog($"DVD preview · {options}", exception));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => JobDiagnostics.FormatLog($"DVD preview · {options}", exception));
         }
         finally
         {
@@ -1013,12 +1091,7 @@ public partial class LivePreviewViewModel : ObservableObject
             string message = imagePath.Length == 0
                 ? L.T("请先在设计页导入图片，合成图会自动填入。")
                 : L.T("蓝光源图片不存在。");
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -1047,12 +1120,7 @@ public partial class LivePreviewViewModel : ObservableObject
                                               or IOException
                                               or UnauthorizedAccessException)
         {
-            StatusText = exception.Message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = exception.Message;
-            }
-
+            SetLivePreviewUnavailable(exception.Message);
             return;
         }
 
@@ -1097,8 +1165,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(L.F($"[{DateTime.Now:HH:mm:ss}] 蓝光实时预览失败：{exception}\n"));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => L.F($"[{DateTime.Now:HH:mm:ss}] 蓝光实时预览失败：{exception}\n"));
         }
         finally
         {
@@ -1120,12 +1188,7 @@ public partial class LivePreviewViewModel : ObservableObject
             string message = isoPath.Length == 0
                 ? L.T("请先选择生成的蓝光 ISO（导出页生成后自动填入）。")
                 : L.T("蓝光 ISO 文件不存在。");
-            StatusText = message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = message;
-            }
-
+            SetLivePreviewUnavailable(message);
             return;
         }
 
@@ -1143,12 +1206,7 @@ public partial class LivePreviewViewModel : ObservableObject
                                               or OverflowException
                                               or ArgumentException)
         {
-            StatusText = exception.Message;
-            if (!HasResultImage)
-            {
-                ResultPreviewPlaceholderText = exception.Message;
-            }
-
+            SetLivePreviewUnavailable(exception.Message);
             return;
         }
 
@@ -1185,8 +1243,8 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            SetLivePreviewFailure(exception);
-            _shell.AppendLog(L.F($"[{DateTime.Now:HH:mm:ss}] 蓝光成品读回失败：{exception}\n"));
+            ReportPreviewFailure(revision, cancellationToken, exception,
+                () => L.F($"[{DateTime.Now:HH:mm:ss}] 蓝光成品读回失败：{exception}\n"));
         }
         finally
         {
@@ -1204,7 +1262,7 @@ public partial class LivePreviewViewModel : ObservableObject
         string dataDirectory = _state.BdDataDirectory.Trim();
         return BluRayIsoGenerator.PrepareDrawing(generated,
             dataDirectory.Length == 0 ? null : dataDirectory,
-            string.IsNullOrWhiteSpace(_state.BdVolumeLabel) ? "BD_IMAGE" : _state.BdVolumeLabel.Trim(),
+            _state.ResolveVolumeLabel(OpticalDiscFamily.BluRay),
             filesAtOuterRing: dataDirectory.Length > 0 && _state.BdFilesAtOuterRing);
     }
 
@@ -1216,12 +1274,13 @@ public partial class LivePreviewViewModel : ObservableObject
             ParameterParser.ParsePositiveDouble(calibration ? _state.DvdActualOuterRadius : _state.DvdOuterRadius, L.T("外半径")),
             PitchLinear: ParameterParser.ParseDouble(calibration ? _state.DvdActualPitchLinear : _state.DvdPitchLinear, L.T("相对一次项")),
             PitchQuadratic: ParameterParser.ParseDouble(calibration ? _state.DvdActualPitchQuadratic : _state.DvdPitchQuadratic, L.T("相对二次项")),
-            PitchCubic: ParameterParser.ParseDouble(calibration ? _state.DvdActualPitchCubic : _state.DvdPitchCubic, L.T("相对三次项")));
+            PitchCubic: ParameterParser.ParseDouble(calibration ? _state.DvdActualPitchCubic : _state.DvdPitchCubic, L.T("相对三次项")),
+            UsableSectors: checked((uint)_state.GetUsableSectors(OpticalDiscFamily.Dvd)));
         options.Validate();
         return options;
     }
 
-    private static BluRayDiscParameters ReadBluRayDisc(
+    private BluRayDiscParameters ReadBluRayDisc(
         string sectorsText, string innerText, string outerText,
         string pitchLinear, string pitchQuadratic, string pitchCubic)
     {
@@ -1238,7 +1297,8 @@ public partial class LivePreviewViewModel : ObservableObject
             ParameterParser.ParsePositiveDouble(outerText, L.T("蓝光外半径")),
             PitchLinear: ParameterParser.ParseDouble(pitchLinear, L.T("相对一次项")),
             PitchQuadratic: ParameterParser.ParseDouble(pitchQuadratic, L.T("相对二次项")),
-            PitchCubic: ParameterParser.ParseDouble(pitchCubic, L.T("相对三次项")));
+            PitchCubic: ParameterParser.ParseDouble(pitchCubic, L.T("相对三次项")),
+            UsableSectors: checked((uint)_state.GetUsableSectors(OpticalDiscFamily.BluRay)));
         disc.Validate();
         return disc;
     }
@@ -1257,6 +1317,9 @@ public partial class LivePreviewViewModel : ObservableObject
         _resultTitleKey = titleKey;
         ResultPreviewTitle = L.T(titleKey);
         ResultPreviewPath = Path.GetFileName(inputPath);
+        // A success re-arms the failure toast: an intermittent breakage must be
+        // announced again instead of being silenced by the first notice.
+        _toastedPreviewFailure = null;
         TempFiles.TryDeleteTemporaryFile(previousPath);
     }
 
@@ -1292,7 +1355,22 @@ public partial class LivePreviewViewModel : ObservableObject
                 sectors,
                 PitchLinear: ParameterParser.ParseDouble(_state.CdPitchLinear, L.T("相对一次项")),
                 PitchQuadratic: ParameterParser.ParseDouble(_state.CdPitchQuadratic, L.T("相对二次项")),
-                PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")));
+                PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")),
+                UsableSectors: _state.GetUsableSectors(OpticalDiscFamily.CompactDisc));
+            if (!Path.GetExtension(trackPath).Equals(".iso", StringComparison.OrdinalIgnoreCase)
+                && CdTrackMetadata.TryLoad(trackPath) is { } metadata)
+            {
+                // A legacy sidecar's absent limit also records its original preview
+                // canvas convention. Keep that distinction after State adopts its count.
+                parameters = parameters with
+                {
+                    LinearVelocityMmPerSecond = metadata.LinearVelocityMmPerSecond,
+                    StartAngleRadians = metadata.StartAngleDegrees * Math.PI / 180.0,
+                    ImageOuterRadiusMm = metadata.ImageOuterRadiusMm,
+                    UsableSectors = metadata.UsableSectors,
+                    SourceImageOuterRadiusMm = metadata.SourceImageOuterRadiusMm,
+                };
+            }
             parameters.Validate();
 
             int configuredSize = ParameterParser.ParsePositiveInt(_state.CdPreviewSize, L.T("预览尺寸"));
@@ -1303,7 +1381,7 @@ public partial class LivePreviewViewModel : ObservableObject
             message = string.Empty;
             return true;
         }
-        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentOutOfRangeException)
+        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException)
         {
             message = exception.Message;
             return false;
@@ -1351,14 +1429,16 @@ public partial class LivePreviewViewModel : ObservableObject
                 sectors,
                 PitchLinear: ParameterParser.ParseDouble(_state.CdPitchLinear, L.T("相对一次项")),
                 PitchQuadratic: ParameterParser.ParseDouble(_state.CdPitchQuadratic, L.T("相对二次项")),
-                PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")));
+                PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")),
+                UsableSectors: _state.GetUsableSectors(OpticalDiscFamily.CompactDisc));
             actual = new CdDiscParameters(
                 ParameterParser.ParsePositiveDouble(_state.CdActualInnerRadius, L.T("实测内半径")),
                 ParameterParser.ParsePositiveDouble(_state.CdActualOuterRadius, L.T("实测外半径")),
                 sectors,
                 PitchLinear: ParameterParser.ParseDouble(_state.CdActualPitchLinear, L.T("相对一次项")),
                 PitchQuadratic: ParameterParser.ParseDouble(_state.CdActualPitchQuadratic, L.T("相对二次项")),
-                PitchCubic: ParameterParser.ParseDouble(_state.CdActualPitchCubic, L.T("相对三次项")));
+                PitchCubic: ParameterParser.ParseDouble(_state.CdActualPitchCubic, L.T("相对三次项")),
+                UsableSectors: _state.GetUsableSectors(OpticalDiscFamily.CompactDisc));
             generated.Validate();
             actual.Validate();
 
@@ -1370,7 +1450,7 @@ public partial class LivePreviewViewModel : ObservableObject
             message = string.Empty;
             return true;
         }
-        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentOutOfRangeException)
+        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException)
         {
             message = exception.Message;
             return false;
@@ -1421,16 +1501,17 @@ public partial class LivePreviewViewModel : ObservableObject
                 16);
 
             options = new IsoReadbackOptions(
-                checked((uint)totalSectorsValue), 0, checked((uint)totalSectorsValue), 0x30000,
+                checked((uint)totalSectorsValue), 0, checked((uint)_state.GetUsableSectors(OpticalDiscFamily.Dvd)), 0x30000,
                 innerRadius, outerRadius, DvdStreamingOptions.StandardChannelBitLengthNm, true,
                 outputSize, samplesPerSector,
                 ParameterParser.ParseDouble(_state.DvdPitchLinear, L.T("相对一次项")),
                 ParameterParser.ParseDouble(_state.DvdPitchQuadratic, L.T("相对二次项")),
-                ParameterParser.ParseDouble(_state.DvdPitchCubic, L.T("相对三次项")));
+                ParameterParser.ParseDouble(_state.DvdPitchCubic, L.T("相对三次项")),
+                PreviewOuterRadiusMm: ReadDvdPreviewGeometry(false).OutputOuterRadiusMm);
             message = string.Empty;
             return true;
         }
-        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentOutOfRangeException)
+        catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException)
         {
             message = exception.Message;
             return false;
@@ -1492,13 +1573,13 @@ public partial class LivePreviewViewModel : ObservableObject
 
             ToneProfile tone = _state.DvdTone;
             uint drawingStart = 0;
-            uint drawingSectors = checked((uint)totalSectorsValue);
+            uint drawingSectors = checked((uint)_state.GetUsableSectors(OpticalDiscFamily.Dvd));
             string dataDirectory = _state.DvdDataDirectory.Trim();
             if (dataDirectory.Length > 0)
             {
                 DvdStreamingOptions generated = ReadDvdPreviewGeometry(calibration: false);
                 filePlan = DvdStreamingGenerator.PrepareHybrid(dataDirectory, generated,
-                    string.IsNullOrWhiteSpace(_state.DvdVolumeLabel) ? "DISC_IMAGE" : _state.DvdVolumeLabel.Trim(),
+                    _state.ResolveVolumeLabel(OpticalDiscFamily.Dvd),
                     filesAtOuterRing: _state.DvdFilesAtOuterRing);
                 drawingStart = filePlan.DrawingStartLba;
                 drawingSectors = filePlan.DrawingSectors;
@@ -1512,7 +1593,9 @@ public partial class LivePreviewViewModel : ObservableObject
                 ParameterParser.ParseDouble(_state.DvdPitchCubic, L.T("相对三次项")),
                 ParameterParser.ParseDouble(_state.DvdActualPitchLinear, L.T("相对一次项")),
                 ParameterParser.ParseDouble(_state.DvdActualPitchQuadratic, L.T("相对二次项")),
-                ParameterParser.ParseDouble(_state.DvdActualPitchCubic, L.T("相对三次项")), tone);
+                ParameterParser.ParseDouble(_state.DvdActualPitchCubic, L.T("相对三次项")), tone,
+                SourceImageOuterRadiusMm: ReadDvdPreviewGeometry(false).OutputOuterRadiusMm,
+                PreviewOuterRadiusMm: ReadDvdPreviewGeometry(true).OutputOuterRadiusMm);
             message = string.Empty;
             return true;
         }
@@ -1575,10 +1658,15 @@ public partial class LivePreviewViewModel : ObservableObject
 
     internal void OnWindowClosed()
     {
+        _windowClosed = true;
         _livePreviewTimer.Stop();
+        _livePreviewRefreshPending = false;
+        _livePreviewRevision++;
         _livePreviewCancellation?.Cancel();
         _livePreviewCancellation?.Dispose();
+        _livePreviewCancellation = null;
         TempFiles.TryDeleteTemporaryFile(_lastLivePreviewPath);
+        _lastLivePreviewPath = null;
     }
 
     partial void OnHasResultImageChanged(bool value)
@@ -1616,7 +1704,7 @@ public partial class LivePreviewViewModel : ObservableObject
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _shell.ShowToast(L.T("导出失败"), exception.Message, ToastKind.Error);
+            _shell.ShowToast(L.T("导出失败"), L.Error(exception), ToastKind.Error);
             _shell.AppendLog(JobDiagnostics.FormatLog(L.T("导出失败") + " · " + destination, exception));
             return;
         }

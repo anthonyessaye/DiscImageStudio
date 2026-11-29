@@ -13,7 +13,9 @@ public sealed record ProjectGeometry(
     long Sectors,
     double PitchLinear = 0,
     double PitchQuadratic = 0,
-    double PitchCubic = 0);
+    double PitchCubic = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? UsableSectors = null);
 
 /// <summary>One design layer: an image placed relative to the disc centre. Translation is in
 /// millimetres (+x right, +y down on the canvas), rotation in degrees clockwise, and scale is
@@ -35,7 +37,10 @@ public sealed record ProjectOutputs(
     string DataDirectory,
     string VolumeLabel,
     bool Interleave,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FilesAtOuterRing = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FilesAtOuterRing = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DvdReadCompatibility = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OuterRingBleed = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DvdReadCompatibilityMode = null);
 
 /// <summary>Generation settings that exist only for BD-R: the 3T/6T mapping polarity.
 /// This is deliberately separate from <see cref="ToneProfile"/>: polarity selects which
@@ -164,6 +169,9 @@ public static class ProjectJsonStore
         ProjectDocument clean = document with
         {
             SchemaVersion = CurrentSchemaVersion,
+            Outputs = document.Outputs.DvdReadCompatibilityMode == DvdReadCompatibilityModes.Current
+                ? document.Outputs with { DvdReadCompatibilityMode = null }
+                : document.Outputs,
             ExtensionData = document.ExtensionData is { Count: > 0 } ? null : document.ExtensionData,
         };
         string temporaryPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
@@ -294,9 +302,11 @@ public static class ProjectJsonStore
             throw DiagnosticMessage.InvalidData($"sectors 必须大于 0。");
         }
 
-        if (document.IsDvd && geometry.Sectors % 16 != 0)
+        int alignment = document.IsBluRay ? ProjectDocument.BluRaySectorsPerCluster : document.IsDvd ? 16 : 1;
+        if (geometry.UsableSectors is { } usable
+            && (usable <= 0 || usable > geometry.Sectors || usable % alignment != 0))
         {
-            throw DiagnosticMessage.InvalidData($"DVD 的 sectors 必须是 16 的倍数。");
+            throw DiagnosticMessage.InvalidData($"usableSectors 必须大于 0、不超过 sectors，且是 {alignment} 的倍数。");
         }
 
         if (document.IsBluRay)
@@ -378,6 +388,11 @@ public static class ProjectJsonStore
         if (string.IsNullOrWhiteSpace(outputs.OutputPath))
         {
             throw DiagnosticMessage.InvalidData($"outputs.outputPath 不能为空。");
+        }
+        if (outputs.DvdReadCompatibilityMode is { } mode
+            && (!document.IsDvd || !DvdReadCompatibilityModes.IsWriteSafe(mode)))
+        {
+            throw DiagnosticMessage.InvalidData($"outputs.dvdReadCompatibilityMode 必须是 DVD 支持的刻录兼容性模式。");
         }
     }
 

@@ -75,6 +75,10 @@
     <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#12FFFFFF" />
     <SolidColorBrush x:Key="BackdropBrush" Color="#80000000" />
     <SolidColorBrush x:Key="PrimaryGlowBrush" Color="#803385FF" />
+    <!-- Keyboard-focus ring, shared by every interactive control through the FocusRing
+         focus visual. Same family as the primary glow but a separate token so focus never
+         borrows selection or hover semantics. -->
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#803385FF" />
     <SolidColorBrush x:Key="WarningSoftBrush" Color="#14F5A524" />
     <SolidColorBrush x:Key="WarningBorderBrush" Color="#4DF5A524" />
     <SolidColorBrush x:Key="WarningTextBrush" Color="#E5C783" />
@@ -121,10 +125,8 @@
     <sys:Double x:Key="ButtonHeight">34</sys:Double>
     <sys:Double x:Key="ControlHeight">32</sys:Double>
     <sys:Double x:Key="CompactHeight">28</sys:Double>
-    <!-- Sidebar chrome widths: expanded matches the page-column rhythm, collapsed is the
-         icon rail. Doubles so both the Border width and the collapse animation read them. -->
+    <!-- Sidebar width: matches the page-column rhythm. -->
     <sys:Double x:Key="SidebarWidth">264</sys:Double>
-    <sys:Double x:Key="SidebarCollapsedWidth">60</sys:Double>
     <!-- Standard width for the context/inspector columns flanking a workspace stage; a
          GridLength so column definitions can take it directly. -->
     <GridLength x:Key="SidePanelWidth">256</GridLength>
@@ -149,6 +151,9 @@
     <SolidColorBrush x:Key="DiscGuideBrush" Color="#55A1A1AA" />
     <SolidColorBrush x:Key="DiscMaskBrush" Color="#88000000" />
     <SolidColorBrush x:Key="DiscSelectionBrush" Color="{StaticResource PrimaryColor}" />
+    <!-- File-occupancy guide: more opaque than PrimarySoftBrush so the ring stays legible
+         over bright artwork, while the pictures underneath remain readable. -->
+    <SolidColorBrush x:Key="DiscDataRegionBrush" Color="#663385FF" />
     <SolidColorBrush x:Key="CalibrationPhotoBackdropBrush" Color="#13151A" />
     <SolidColorBrush x:Key="CalibrationCaptionBrush" Color="#DC13151A" />
     <!-- Calibration annotation colors, drawn over arbitrary photos: the azure/amber pair

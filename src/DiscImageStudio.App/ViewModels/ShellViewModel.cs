@@ -1,10 +1,12 @@
 using DiscImageStudio.Localization;
+using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -40,7 +42,8 @@ public partial class ShellViewModel : ObservableObject
     {
     }
 
-    internal ShellViewModel(Dispatcher dispatcher, IOpticalDiscBurner opticalDiscBurner)
+    internal ShellViewModel(Dispatcher dispatcher, IOpticalDiscBurner opticalDiscBurner,
+        IOpticalDriveProbe? driveProbe = null)
     {
         _dispatcher = dispatcher;
         OpticalBurner = opticalDiscBurner;
@@ -57,6 +60,7 @@ public partial class ShellViewModel : ObservableObject
         Calibration = new CalibrationViewModel(this, calibrationState);
         Burn = new BurnViewModel(this, State, Design, opticalDiscBurner);
         CalibrationBurn = new BurnViewModel(this, calibrationState, Design, opticalDiscBurner, useCalibrationPattern: true);
+        Drive = new OpticalDriveViewModel(this, _dispatcher, driveProbe ?? new ImapiOpticalDriveProbe());
         Export = new ExportViewModel(this, State, Design);
         Design.CompositeRendered += Design_CompositeRendered;
         Design.DesignEdited += () => MarkProjectDirty();
@@ -77,6 +81,13 @@ public partial class ShellViewModel : ObservableObject
         ReturnFromCalibrationCommand = new RelayCommand(() =>
             NavigateTo(IsProjectOpen ? _calibrationReturnPage : Workspace.Home));
         NavigateCommand = new RelayCommand<Workspace>(NavigateTo);
+        // The host footer reads the backlog count; forward the stack's changes so the
+        // footer updates as hidden toasts expire or get promoted.
+        _toastStack.PropertyChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ToastOverflowLabel));
+            OnPropertyChanged(nameof(ToastOverflowVisibility));
+        };
     }
 
     public DiscParametersState State { get; }
@@ -98,7 +109,19 @@ public partial class ShellViewModel : ObservableObject
     public BurnViewModel CalibrationBurn { get; }
     public CalibrationViewModel Calibration { get; }
 
-    public ObservableCollection<ToastItem> Toasts { get; } = [];
+    /// <summary>Sidebar drive card: read-only drive and media information.</summary>
+    public OpticalDriveViewModel Drive { get; }
+
+    private readonly ToastStack _toastStack = new();
+
+    /// <summary>The visible toast window; older toasts collapse into a counted backlog
+    /// instead of growing an endless column over page content.</summary>
+    public ObservableCollection<ToastItem> Toasts => _toastStack.Visible;
+
+    /// <summary>Backlog summary for the toast host footer, e.g. "还有 2 条通知".</summary>
+    public string? ToastOverflowLabel => _toastStack.OverflowLabel;
+
+    public Visibility ToastOverflowVisibility => _toastStack.OverflowVisibility;
 
     /// <summary>Installed by the window: Win32 file dialogs modal to the main window.</summary>
     internal FileDialogService? Dialogs { get; set; }
@@ -410,6 +433,7 @@ public partial class ShellViewModel : ObservableObject
         Design.Relocalize();
         Burn.Relocalize();
         CalibrationBurn.Relocalize();
+        Drive.Relocalize();
         Export.Relocalize();
         Calibration.Relocalize();
     }
@@ -495,7 +519,8 @@ public partial class ShellViewModel : ObservableObject
                 result.Sectors,
                 result.PitchLinear,
                 result.PitchQuadratic,
-                result.PitchCubic),
+                result.PitchCubic,
+                UsableSectors: result.UsableSectors),
             [],
             new ProjectOutputs(
                 Path.Combine(
@@ -569,7 +594,7 @@ public partial class ShellViewModel : ObservableObject
         // open the only one that applies; the check below runs after the decode so those
         // edits are still seen by the unsaved-changes prompt.
         int generation = ++_openProjectGeneration;
-        Dictionary<string, (BitmapSource? Image, BitmapSource? Thumbnail)> preloadedImages =
+        Dictionary<string, (ImageSource? Image, ImageSource? Thumbnail)> preloadedImages =
             await Design.PreloadLayerImagesAsync(document.Layers);
         if (generation != _openProjectGeneration)
         {
@@ -602,7 +627,7 @@ public partial class ShellViewModel : ObservableObject
     private void OpenDocument(
         string path,
         ProjectDocument document,
-        IReadOnlyDictionary<string, (BitmapSource? Image, BitmapSource? Thumbnail)>? preloadedLayers = null)
+        IReadOnlyDictionary<string, (ImageSource? Image, ImageSource? Thumbnail)>? preloadedLayers = null)
     {
         _isApplyingProject = true;
         try
@@ -645,6 +670,11 @@ public partial class ShellViewModel : ObservableObject
             return;
         }
 
+        ProjectGeometry geometry = new(result.InnerRadiusMm, result.OuterRadiusMm, result.Sectors,
+            result.PitchLinear, result.PitchQuadratic, result.PitchCubic,
+            DiscParametersState.ResolveUsableSectors(CurrentProject!.Family, result.Sectors, result.UsableSectors));
+        bool synchronizePreview = result.SynchronizePreview
+            || geometry != ProjectSession.CaptureGeometry(CurrentProject!, State);
         _isApplyingProject = true;
         try
         {
@@ -656,6 +686,7 @@ public partial class ShellViewModel : ObservableObject
                     State.DvdInnerRadius = ProjectSession.Format(result.InnerRadiusMm);
                     State.DvdOuterRadius = ProjectSession.Format(result.OuterRadiusMm);
                     State.DvdTotalSectors = result.Sectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    State.DvdUsableSectors = result.UsableSectors?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
                     State.DvdPitchLinear = ProjectSession.Format(result.PitchLinear);
                     State.DvdPitchQuadratic = ProjectSession.Format(result.PitchQuadratic);
                     State.DvdPitchCubic = ProjectSession.Format(result.PitchCubic);
@@ -664,20 +695,24 @@ public partial class ShellViewModel : ObservableObject
                     State.BdInnerRadius = ProjectSession.Format(result.InnerRadiusMm);
                     State.BdOuterRadius = ProjectSession.Format(result.OuterRadiusMm);
                     State.BdTotalSectors = result.Sectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    State.BdUsableSectors = result.UsableSectors?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
                     State.BdPitchLinear = ProjectSession.Format(result.PitchLinear);
                     State.BdPitchQuadratic = ProjectSession.Format(result.PitchQuadratic);
                     State.BdPitchCubic = ProjectSession.Format(result.PitchCubic);
+                    State.BdInvertMapping = result.BluRayInvertMapping;
                     break;
                 default:
                     State.CdInnerRadius = ProjectSession.Format(result.InnerRadiusMm);
                     State.CdOuterRadius = ProjectSession.Format(result.OuterRadiusMm);
                     State.CdSectors = result.Sectors.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    State.CdUsableSectors = result.UsableSectors?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
                     State.CdPitchLinear = ProjectSession.Format(result.PitchLinear);
                     State.CdPitchQuadratic = ProjectSession.Format(result.PitchQuadratic);
                     State.CdPitchCubic = ProjectSession.Format(result.PitchCubic);
                     break;
             }
 
+            if (synchronizePreview) State.SynchronizePreviewGeometry(CurrentProject.Family);
             CurrentProject = CurrentProject with { Name = result.Name };
         }
         finally
@@ -846,16 +881,19 @@ public partial class ShellViewModel : ObservableObject
         nameof(DiscParametersState.CdPitchQuadratic),
         nameof(DiscParametersState.CdPitchCubic),
         nameof(DiscParametersState.CdSectors),
+        nameof(DiscParametersState.CdUsableSectors),
         nameof(DiscParametersState.CdImagePath),
         nameof(DiscParametersState.CdOutputPath),
         nameof(DiscParametersState.CdWriteCue),
         nameof(DiscParametersState.CdInterleave),
         nameof(DiscParametersState.CdDataDirectory),
         nameof(DiscParametersState.CdFilesAtOuterRing),
+        nameof(DiscParametersState.CdOuterRingBleed),
         nameof(DiscParametersState.CdVolumeLabel),
         nameof(DiscParametersState.DvdInnerRadius),
         nameof(DiscParametersState.DvdOuterRadius),
         nameof(DiscParametersState.DvdTotalSectors),
+        nameof(DiscParametersState.DvdUsableSectors),
         nameof(DiscParametersState.DvdPitchLinear),
         nameof(DiscParametersState.DvdPitchQuadratic),
         nameof(DiscParametersState.DvdPitchCubic),
@@ -863,6 +901,9 @@ public partial class ShellViewModel : ObservableObject
         nameof(DiscParametersState.DvdOutputPath),
         nameof(DiscParametersState.DvdDataDirectory),
         nameof(DiscParametersState.DvdFilesAtOuterRing),
+        nameof(DiscParametersState.DvdOuterRingBleed),
+        nameof(DiscParametersState.DvdReadCompatibility),
+        nameof(DiscParametersState.DvdReadCompatibilityMode),
         nameof(DiscParametersState.DvdVolumeLabel),
         nameof(DiscParametersState.BdInnerRadius),
         nameof(DiscParametersState.BdOuterRadius),
@@ -870,10 +911,12 @@ public partial class ShellViewModel : ObservableObject
         nameof(DiscParametersState.BdPitchQuadratic),
         nameof(DiscParametersState.BdPitchCubic),
         nameof(DiscParametersState.BdTotalSectors),
+        nameof(DiscParametersState.BdUsableSectors),
         nameof(DiscParametersState.BdImagePath),
         nameof(DiscParametersState.BdOutputPath),
         nameof(DiscParametersState.BdDataDirectory),
         nameof(DiscParametersState.BdFilesAtOuterRing),
+        nameof(DiscParametersState.BdOuterRingBleed),
         nameof(DiscParametersState.BdVolumeLabel),
         nameof(DiscParametersState.BdInvertMapping),
         nameof(DiscParametersState.ToneDitherStrength),
@@ -929,7 +972,16 @@ public partial class ShellViewModel : ObservableObject
             or nameof(DiscParametersState.DvdInnerRadius)
             or nameof(DiscParametersState.DvdOuterRadius)
             or nameof(DiscParametersState.BdInnerRadius)
-            or nameof(DiscParametersState.BdOuterRadius))
+            or nameof(DiscParametersState.BdOuterRadius)
+            or nameof(DiscParametersState.CdSectors) or nameof(DiscParametersState.CdUsableSectors)
+            or nameof(DiscParametersState.DvdTotalSectors) or nameof(DiscParametersState.DvdUsableSectors)
+            or nameof(DiscParametersState.BdTotalSectors) or nameof(DiscParametersState.BdUsableSectors)
+            or nameof(DiscParametersState.CdOuterRingBleed)
+            or nameof(DiscParametersState.DvdOuterRingBleed)
+            or nameof(DiscParametersState.BdOuterRingBleed)
+            or nameof(DiscParametersState.CdPitchLinear) or nameof(DiscParametersState.CdPitchQuadratic) or nameof(DiscParametersState.CdPitchCubic)
+            or nameof(DiscParametersState.DvdPitchLinear) or nameof(DiscParametersState.DvdPitchQuadratic) or nameof(DiscParametersState.DvdPitchCubic)
+            or nameof(DiscParametersState.BdPitchLinear) or nameof(DiscParametersState.BdPitchQuadratic) or nameof(DiscParametersState.BdPitchCubic))
         {
             Design?.RefreshGeometry();
         }
@@ -983,21 +1035,40 @@ public partial class ShellViewModel : ObservableObject
     }
 
     public void ShowToast(string title, string message, ToastKind kind)
-        => ShowToast(title, message, kind, kind is ToastKind.Error or ToastKind.Warning
-            ? TimeSpan.FromSeconds(6)
-            : TimeSpan.FromSeconds(2));
+        // Errors and warnings often carry multi-line details; they stay visible long enough
+        // to be read, while info notices stay brief.
+        => ShowToast(title, message, kind, DefaultTimeout(kind));
 
-    public void ShowToast(string title, string message, ToastKind kind, TimeSpan timeout)
+    private static TimeSpan DefaultTimeout(ToastKind kind) => kind switch
     {
-        ToastItem toast = new(_dispatcher, title, message, kind, timeout);
-        // The toast host plays the exit animation on Closed; the drop from the collection
+        ToastKind.Error => TimeSpan.FromSeconds(15),
+        ToastKind.Warning => TimeSpan.FromSeconds(10),
+        _ => TimeSpan.FromSeconds(2),
+    };
+
+    /// <summary>Failure notice whose action opens the job log. The dock already unfolds for
+    /// a failed job; the action covers a user who dismissed it or never noticed, and the
+    /// toast cannot carry the multi-line diagnostic itself.</summary>
+    public void ShowLogToast(string title, string message, ToastKind kind)
+    {
+        IsJobDockExpanded = true;
+        ShowToast(title, message, kind, DefaultTimeout(kind), L.T("Xaml.ViewLog"), ExpandJobLog);
+    }
+
+    private void ExpandJobLog() => IsJobDockExpanded = true;
+
+    public void ShowToast(string title, string message, ToastKind kind, TimeSpan timeout,
+        string? actionLabel = null, Action? action = null)
+    {
+        ToastItem toast = new(_dispatcher, title, message, kind, timeout, actionLabel, action);
+        // The toast host plays the exit animation on Closed; the drop from the stack
         // waits just past that animation so the card leaves visibly instead of vanishing.
         toast.Closed += async (_, _) =>
         {
             await Task.Delay(220);
-            Toasts.Remove(toast);
+            _toastStack.Remove(toast);
         };
-        Toasts.Add(toast);
+        _toastStack.Push(toast);
         toast.BeginLifetime();
     }
 
@@ -1175,13 +1246,21 @@ public partial class ShellViewModel : ObservableObject
             CanPreviewLastOutput = IsDiscArtifact(_lastOutputPath);
             JobStatusText = L.T("完成：") + Path.GetFileName(_lastOutputPath);
             AppendLog(L.F($"[{DateTime.Now:HH:mm:ss}] 完成：{_lastOutputPath}\n"));
+            // Success notice naming the output, with the open-folder shortcut attached.
+            // Action toasts need read-plus-click time, so they outlive the 2s info default.
+            ShowToast(
+                L.T("任务完成"),
+                Path.GetFileName(_lastOutputPath),
+                ToastKind.Success,
+                TimeSpan.FromSeconds(8),
+                L.T("Xaml.OpenOutputFolder"),
+                OpenOutput);
         }
         else
         {
             IsJobProgressIndeterminate = false;
             JobStatusText = L.T("任务未完成");
-            IsJobDockExpanded = true;
-            ShowToast(L.T("任务未完成"), L.T("详情见窗口底部的任务日志。"), ToastKind.Warning);
+            ShowLogToast(L.T("任务未完成"), L.T("详情见窗口底部的任务日志。"), ToastKind.Warning);
         }
         return result is not null;
     }

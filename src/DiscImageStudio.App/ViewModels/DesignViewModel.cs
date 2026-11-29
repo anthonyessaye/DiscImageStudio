@@ -4,11 +4,14 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DiscImageStudio.BluRay;
 using DiscImageStudio.Cd;
+using DiscImageStudio.Dvd;
 using DiscImageStudio.Core;
 using DiscImageStudio.Imaging;
 using DiscImageStudio.Services;
@@ -24,30 +27,50 @@ public partial class DesignViewModel : ObservableObject
     public const double DiscRadiusMm = 60.0;
     public const double HubRadiusMm = 15.0;
     private const int PreviewCompositeSize = 2048;
+    private const int MaxPendingCompositeDeletes = 64;
     private static readonly TimeSpan CompositeDebounce = TimeSpan.FromMilliseconds(450);
+    private static readonly TimeSpan DataRegionDebounce = TimeSpan.FromMilliseconds(300);
 
     private readonly ShellViewModel _shell;
     private readonly DiscParametersState _state;
     private readonly DispatcherTimer _compositeTimer;
+    private readonly DispatcherTimer _dataRegionTimer;
+    private readonly List<string> _pendingDeleteCompositePaths = [];
+    private readonly InFlightTaskTracker _inFlightWork = new();
     private long _compositeRevision;
-    private long _previewRenderedRevision = -1;
+    private long _previewRenderSequence;
     private long _exportRenderedRevision = -1;
+    private string? _lastPreviewCompositePath;
+    private string? _previousPreviewCompositePath;
     private bool _suppressLayerEvents;
+    private bool _windowClosed;
+    private bool _isImportingImages;
+    private int _importGeneration;
+    private Task _activeImportTask = Task.CompletedTask;
+    private long _dataRegionRevision;
+    private bool _dataRegionRunning;
+    private bool _dataRegionPending;
 
     public DesignViewModel(ShellViewModel shell, DiscParametersState state, Dispatcher dispatcher)
     {
         _shell = shell;
         _state = state;
         _compositeTimer = new DispatcherTimer { Interval = CompositeDebounce };
+        _dataRegionTimer = new DispatcherTimer { Interval = DataRegionDebounce };
+        _shell.PropertyChanged += Shell_PropertyChanged;
+        _state.PropertyChanged += State_PropertyChanged;
         _compositeTimer.Tick += (_, _) =>
         {
             _compositeTimer.Stop();
             _ = RenderPreviewCompositeAsync();
         };
-        ImportImagesCommand = new RelayCommand(ImportImages, () => !_shell.IsBusy);
+        _dataRegionTimer.Tick += (_, _) =>
+        {
+            _dataRegionTimer.Stop();
+            RecomputeDataRegion();
+        };
+        ImportImagesCommand = new AsyncRelayCommand(PickAndImportImagesAsync, CanImportImages);
         RemoveSelectedCommand = new RelayCommand(RemoveSelected, () => SelectedLayer is not null && !_shell.IsBusy);
-        MoveSelectedUpCommand = new RelayCommand(MoveSelectedUp, () => CanMoveSelectedUp && !_shell.IsBusy);
-        MoveSelectedDownCommand = new RelayCommand(MoveSelectedDown, () => CanMoveSelectedDown && !_shell.IsBusy);
         ToggleVisibilityCommand = new RelayCommand<DesignLayerViewModel>(layer =>
         {
             if (layer is not null)
@@ -57,25 +80,53 @@ public partial class DesignViewModel : ObservableObject
         });
         Layers.CollectionChanged += Layers_CollectionChanged;
         Tone = new ToneViewModel(shell, state, this);
+        RefreshDataRegionText();
     }
 
     /// <summary>The right rail's tone module: its preview projects the same composite this
     /// page renders through the engines' tone mapping.</summary>
     public ToneViewModel Tone { get; }
 
-    /// <summary>The design page itself builds its text from XAML; only the tone module caches
-    /// a status line.</summary>
-    internal void Relocalize() => Tone.Relocalize();
+    /// <summary>The design page itself builds its text from XAML; only the tone module and
+    /// the overflow warning cache localized text.</summary>
+    internal void Relocalize()
+    {
+        Tone.Relocalize();
+        RefreshDataRegionText();
+    }
 
     /// <summary>Disc files are shared with export, preview and burn; they are not image layers.</summary>
     public DiscParametersState State => _state;
+
+    /// <summary>One occupied annulus in millimetres. The canvas draws every region as a
+    /// theme-blue guide ring. All families use the real ISO/UDF layout planners and the
+    /// usable (writable) sector count, so the regions are the fallback area the files may
+    /// occupy: the preview page shows the actual dispersed placement.</summary>
+    public sealed record DataRegionMm(double InnerRadiusMm, double OuterRadiusMm);
+
+    /// <summary>Null while computing or when the family has no data folder. May hold several
+    /// annuli: files at the outer ring still leave the filesystem metadata at the inner edge,
+    /// and both zones are marked. The list updates only with layout inputs (files, disc
+    /// parameters, ring choice) — never with picture edits — and is drawn on the canvas only,
+    /// never into the composite.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<DataRegionMm>? _dataRegions;
+
+    /// <summary>True while the data does not fit the disc (the layout planner rejects it):
+    /// the canvas stays empty and the "Disc files" panel shows the red warning instead of
+    /// a ring.</summary>
+    [ObservableProperty]
+    private bool _dataRegionOverflow;
+
+    [ObservableProperty]
+    private string _dataRegionOverflowText = string.Empty;
 
     public RelayCommand BrowseDataCommand => _shell.Export.BrowseDataCommand;
 
     public ObservableCollection<DesignLayerViewModel> Layers { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelection), nameof(CanMoveSelectedUp), nameof(CanMoveSelectedDown), nameof(HasSelectionVisibility))]
+    [NotifyPropertyChangedFor(nameof(HasSelection))]
     private DesignLayerViewModel? _selectedLayer;
 
     public bool HasLayers => Layers.Count > 0;
@@ -89,22 +140,11 @@ public partial class DesignViewModel : ObservableObject
 
     public bool HasSelection => SelectedLayer is not null;
 
-    public System.Windows.Visibility HasSelectionVisibility => HasSelection
-        ? System.Windows.Visibility.Visible
-        : System.Windows.Visibility.Collapsed;
+    public IAsyncRelayCommand ImportImagesCommand { get; }
 
-    private bool CanMoveSelectedUp => SelectedLayer is not null && Layers.IndexOf(SelectedLayer) > 0;
-
-    private bool CanMoveSelectedDown => SelectedLayer is not null
-        && Layers.IndexOf(SelectedLayer) < Layers.Count - 1;
-
-    public RelayCommand ImportImagesCommand { get; }
+    internal Task ActiveImportTask => _activeImportTask;
 
     public RelayCommand RemoveSelectedCommand { get; }
-
-    public RelayCommand MoveSelectedUpCommand { get; }
-
-    public RelayCommand MoveSelectedDownCommand { get; }
 
     public RelayCommand<DesignLayerViewModel> ToggleVisibilityCommand { get; }
 
@@ -126,12 +166,8 @@ public partial class DesignViewModel : ObservableObject
         _ => "CD",
     };
 
-    /// <summary>CD composes against the scheme's fixed image outer radius; DVD and BD
-    /// against the generated outer radius, matching what the generation pages feed the
-    /// engines.</summary>
-    public double CanvasOuterRadiusMm => IsCd
-        ? CdDiscParameters.StandardImageOuterRadiusMm
-        : ContentOuterRadiusMm;
+    /// <summary>The artwork canvas ends at the last usable sector on the saved physical geometry.</summary>
+    public double CanvasOuterRadiusMm => ContentOuterRadiusMm;
 
     // Geometry snapshot: parsed from State with last-valid-value fallback so the canvas and
     // composer keep working while a field is mid-edit.
@@ -192,62 +228,113 @@ public partial class DesignViewModel : ObservableObject
     private void NotifySelectionCommands()
     {
         RemoveSelectedCommand.NotifyCanExecuteChanged();
-        MoveSelectedUpCommand.NotifyCanExecuteChanged();
-        MoveSelectedDownCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnSelectedLayerChanged(DesignLayerViewModel? value)
     {
-        // Selection changes decide the three action buttons' CanExecute, so they must be
-        // re-queried right here: no collection change fires for a pure selection move, and
-        // the buttons would otherwise sit stale until the next incidental command-manager
-        // pass (visible as dead clicks after importing or selecting a hidden layer).
+        // Selection changes decide the delete command's CanExecute, so it must be re-queried
+        // here: no collection change fires for a pure selection move, and the context menu
+        // would otherwise sit stale until the next incidental command-manager pass.
         NotifySelectionCommands();
         CanvasChanged?.Invoke();
     }
 
     // ---- Layer operations ----
 
-    private void ImportImages()
+    private bool CanImportImages() => !_shell.IsBusy && !_isImportingImages;
+
+    private async Task PickAndImportImagesAsync()
     {
+        if (!CanImportImages())
+        {
+            return;
+        }
+
         string[]? picked = _shell.Dialogs?.PickImages();
         if (picked is null || picked.Length == 0)
         {
             return;
         }
 
-        // Fit rule uses the content ring captured now; edits to geometry do not re-fit.
-        DesignLayerViewModel? firstAdded = null;
-        List<string> failed = [];
-        foreach (string path in picked)
+        await ImportImagesAsync(picked);
+    }
+
+    /// <summary>Imports files from either the picker or an external file drop off the UI thread.</summary>
+    public Task ImportImagesAsync(IEnumerable<string> paths)
+    {
+        if (!CanImportImages())
         {
-            DesignLayerViewModel layer = new()
+            return Task.CompletedTask;
+        }
+
+        string[] requestedPaths = paths.ToArray();
+        if (requestedPaths.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        Task task = ImportImagesCoreAsync(requestedPaths);
+        _activeImportTask = task;
+        return task;
+    }
+
+    private async Task ImportImagesCoreAsync(string[] requestedPaths)
+    {
+        int generation = _importGeneration;
+        // Fit rule uses the content ring captured now; edits to geometry do not re-fit.
+        double contentOuterRadiusMm = ContentOuterRadiusMm;
+        _isImportingImages = true;
+        ImportImagesCommand.NotifyCanExecuteChanged();
+        try
+        {
+            Dictionary<string, (ImageSource? Image, ImageSource? Thumbnail)> decoded =
+                await DecodePathsAsync(requestedPaths);
+            if (generation != _importGeneration || _shell.IsBusy)
             {
-                ImagePath = path,
-                Name = Path.GetFileName(path),
-            };
-            if (!layer.LoadImage(ContentOuterRadiusMm))
-            {
-                failed.Add(path);
-                continue;
+                return;
             }
 
-            SubscribeLayer(layer);
-            Layers.Insert(0, layer); // new layers land on top
-            firstAdded ??= layer;
-        }
+            DesignLayerViewModel? firstAdded = null;
+            List<string> failed = [];
+            foreach (string path in requestedPaths)
+            {
+                DesignLayerViewModel layer = new()
+                {
+                    ImagePath = path,
+                    Name = Path.GetFileName(path),
+                };
+                (ImageSource? Image, ImageSource? Thumbnail)? preloaded =
+                    decoded.TryGetValue(path, out (ImageSource? Image, ImageSource? Thumbnail) cached)
+                        ? cached
+                        : null;
+                if (!layer.LoadImage(contentOuterRadiusMm, preloaded))
+                {
+                    failed.Add(path);
+                    continue;
+                }
 
-        if (firstAdded is not null)
-        {
-            SelectedLayer = firstAdded;
-        }
+                SubscribeLayer(layer);
+                Layers.Insert(0, layer); // new layers land on top
+                firstAdded ??= layer;
+            }
 
-        if (failed.Count > 0)
+            if (firstAdded is not null)
+            {
+                SelectedLayer = firstAdded;
+            }
+
+            if (failed.Count > 0)
+            {
+                _shell.ShowToast(
+                    L.T("图片无法导入"),
+                    string.Join("\n", failed),
+                    ToastKind.Warning);
+            }
+        }
+        finally
         {
-            _shell.ShowToast(
-                L.T("图片无法导入"),
-                string.Join("\n", failed),
-                ToastKind.Warning);
+            _isImportingImages = false;
+            ImportImagesCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -265,38 +352,10 @@ public partial class DesignViewModel : ObservableObject
             : Layers[Math.Min(index, Layers.Count - 1)];
     }
 
-    private void MoveSelectedUp()
-    {
-        if (SelectedLayer is not DesignLayerViewModel layer)
-        {
-            return;
-        }
-
-        int index = Layers.IndexOf(layer);
-        if (index > 0)
-        {
-            Layers.Move(index, index - 1);
-        }
-    }
-
-    private void MoveSelectedDown()
-    {
-        if (SelectedLayer is not DesignLayerViewModel layer)
-        {
-            return;
-        }
-
-        int index = Layers.IndexOf(layer);
-        if (index >= 0 && index < Layers.Count - 1)
-        {
-            Layers.Move(index, index + 1);
-        }
-    }
-
     /// <summary>Moves a layer to an insertion slot expressed in the list's pre-drag order. The
     /// slot counts the gaps between rows (0 before the first row, Count after the last), so a
     /// drop below the source lands one position earlier once that row itself leaves the
-    /// sequence — the same convention the up/down buttons use.</summary>
+    /// sequence.</summary>
     public void MoveLayer(DesignLayerViewModel layer, int slotIndex)
     {
         if (_shell.IsBusy)
@@ -340,7 +399,42 @@ public partial class DesignViewModel : ObservableObject
             ContentOuterRadiusMm = defaultOuter;
         }
 
+        // The physical track still spans the saved geometry. Only the writable
+        // portion is shown as the artwork canvas and used as the source-image scale.
+        try
+        {
+            long usable = _state.GetUsableSectors(Family);
+            ContentOuterRadiusMm = Family switch
+            {
+                OpticalDiscFamily.Dvd => new DvdStreamingOptions(
+                    checked((uint)ParameterParser.ParsePositiveLong(_state.DvdTotalSectors, "Total sectors")),
+                    ContentInnerRadiusMm, ContentOuterRadiusMm,
+                    PitchLinear: ParameterParser.ParseDouble(_state.DvdPitchLinear, "Pitch"),
+                    PitchQuadratic: ParameterParser.ParseDouble(_state.DvdPitchQuadratic, "Pitch"),
+                    PitchCubic: ParameterParser.ParseDouble(_state.DvdPitchCubic, "Pitch"),
+                    UsableSectors: checked((uint)usable)).OutputOuterRadiusMm,
+                OpticalDiscFamily.BluRay => new BluRayDiscParameters(
+                    checked((uint)ParameterParser.ParsePositiveLong(_state.BdTotalSectors, "Total sectors")), 1,
+                    ContentInnerRadiusMm, ContentOuterRadiusMm,
+                    PitchLinear: ParameterParser.ParseDouble(_state.BdPitchLinear, "Pitch"),
+                    PitchQuadratic: ParameterParser.ParseDouble(_state.BdPitchQuadratic, "Pitch"),
+                    PitchCubic: ParameterParser.ParseDouble(_state.BdPitchCubic, "Pitch"),
+                    UsableSectors: checked((uint)usable)).OutputOuterRadiusMm,
+                _ => new CdDiscParameters(ContentInnerRadiusMm, ContentOuterRadiusMm,
+                    ParameterParser.ParsePositiveLong(_state.CdSectors, "Total sectors"),
+                    PitchLinear: ParameterParser.ParseDouble(_state.CdPitchLinear, "Pitch"),
+                    PitchQuadratic: ParameterParser.ParseDouble(_state.CdPitchQuadratic, "Pitch"),
+                    PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, "Pitch"),
+                    UsableSectors: usable).OutputOuterRadiusMm,
+            };
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
+        {
+            // Fields can be temporarily incomplete while a project or preset is applied.
+        }
+        OnPropertyChanged(nameof(CanvasOuterRadiusMm));
         CanvasChanged?.Invoke();
+        ScheduleComposite();
     }
 
     public void SetDiscFamily(OpticalDiscFamily family)
@@ -352,7 +446,242 @@ public partial class DesignViewModel : ObservableObject
         OnPropertyChanged(nameof(IsBluRay));
         OnPropertyChanged(nameof(FamilyLabel));
         OnPropertyChanged(nameof(CanvasOuterRadiusMm));
+        // The previous family's rings describe a different disc: drop them before the new
+        // plan lands, then plan immediately because every input just changed.
+        DataRegions = null;
+        DataRegionOverflow = false;
+        DataRegionOverflowText = string.Empty;
         RefreshGeometry();
+        _dataRegionTimer.Stop();
+        RecomputeDataRegion();
+    }
+
+    /// <summary>The overflow warning is the only localized guide text; refresh it on language
+    /// changes.</summary>
+    private void RefreshDataRegionText()
+    {
+        if (DataRegionOverflow)
+        {
+            DataRegionOverflowText = L.T("Xaml.DataRegionOverflow");
+        }
+    }
+
+    // ---- Data region guide ----
+
+    private void Shell_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ShellViewModel.IsBusy))
+        {
+            // The toolkit command keeps its last queried state; without this the import
+            // button stays enabled while a job holds the shell.
+            ImportImagesCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        if (e.PropertyName is nameof(ShellViewModel.IsProjectOpen)
+            or nameof(ShellViewModel.CurrentProject))
+        {
+            ScheduleDataRegion();
+        }
+    }
+
+    private void State_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is
+            nameof(DiscParametersState.CdDataDirectory) or nameof(DiscParametersState.CdVolumeLabel)
+            or nameof(DiscParametersState.CdFilesAtOuterRing)
+            or nameof(DiscParametersState.CdOuterRingBleed)
+            or nameof(DiscParametersState.CdInnerRadius) or nameof(DiscParametersState.CdOuterRadius)
+            or nameof(DiscParametersState.CdSectors) or nameof(DiscParametersState.CdUsableSectors)
+            or nameof(DiscParametersState.CdPitchLinear) or nameof(DiscParametersState.CdPitchQuadratic)
+            or nameof(DiscParametersState.CdPitchCubic)
+            or nameof(DiscParametersState.DvdDataDirectory) or nameof(DiscParametersState.DvdVolumeLabel)
+            or nameof(DiscParametersState.DvdFilesAtOuterRing)
+            or nameof(DiscParametersState.DvdOuterRingBleed)
+            or nameof(DiscParametersState.DvdTotalSectors) or nameof(DiscParametersState.DvdUsableSectors)
+            or nameof(DiscParametersState.DvdInnerRadius) or nameof(DiscParametersState.DvdOuterRadius)
+            or nameof(DiscParametersState.DvdPitchLinear) or nameof(DiscParametersState.DvdPitchQuadratic)
+            or nameof(DiscParametersState.DvdPitchCubic)
+            or nameof(DiscParametersState.BdDataDirectory) or nameof(DiscParametersState.BdVolumeLabel)
+            or nameof(DiscParametersState.BdFilesAtOuterRing)
+            or nameof(DiscParametersState.BdOuterRingBleed)
+            or nameof(DiscParametersState.BdTotalSectors) or nameof(DiscParametersState.BdUsableSectors)
+            or nameof(DiscParametersState.BdInnerRadius) or nameof(DiscParametersState.BdOuterRadius)
+            or nameof(DiscParametersState.BdPitchLinear) or nameof(DiscParametersState.BdPitchQuadratic)
+            or nameof(DiscParametersState.BdPitchCubic))
+        {
+            ScheduleDataRegion();
+        }
+    }
+
+    /// <summary>Coalesces rapid field edits (typing a radius) into one folder scan. Layout
+    /// inputs only: picture edits never retrigger the guide.</summary>
+    private void ScheduleDataRegion()
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        _dataRegionTimer.Stop();
+        _dataRegionTimer.Start();
+    }
+
+    /// <summary>Recomputes the layout off the UI thread (the plans scan the folder), one
+    /// scan at a time; inputs are captured on the UI thread and superseded runs are dropped
+    /// by revision. The result feeds both the always-visible canvas guide and the capacity
+    /// verdict, and is never drawn into the composite.</summary>
+    private void RecomputeDataRegion()
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        _dataRegionRevision++;
+        if (_dataRegionRunning)
+        {
+            _dataRegionPending = true;
+            return;
+        }
+
+        _ = _inFlightWork.Track(RunDataRegionAsync());
+    }
+
+    private async Task RunDataRegionAsync()
+    {
+        _dataRegionRunning = true;
+        try
+        {
+            do
+            {
+                _dataRegionPending = false;
+                long revision = _dataRegionRevision;
+                DataRegionInputs? inputs = null;
+                try
+                {
+                    inputs = CaptureDataRegionInputs();
+                }
+                catch (Exception exception) when (exception is FormatException
+                                                      or OverflowException
+                                                      or ArgumentException)
+                {
+                    // Fields are temporarily incomplete while a project or preset is applied.
+                }
+
+                IReadOnlyList<DataRegionMm>? regions = null;
+                bool overflow = false;
+                if (inputs is not null)
+                {
+                    try
+                    {
+                        regions = await StaWorker.RunAsync(() => DataRegionPlanner.Compute(inputs));
+                    }
+                    catch (DataRegionCapacityException)
+                    {
+                        overflow = true;
+                    }
+                    catch
+                    {
+                        // A missing folder or invalid geometry hides the guide silently.
+                    }
+                }
+
+                if (_windowClosed)
+                {
+                    return;
+                }
+
+                if (revision != _dataRegionRevision)
+                {
+                    _dataRegionPending = true;
+                    continue;
+                }
+
+                DataRegions = regions;
+                DataRegionOverflow = overflow;
+                DataRegionOverflowText = overflow ? L.T("Xaml.DataRegionOverflow") : string.Empty;
+                CanvasChanged?.Invoke();
+            }
+            while (_dataRegionPending && !_windowClosed);
+        }
+        finally
+        {
+            _dataRegionRunning = false;
+        }
+    }
+
+    /// <summary>Snapshot of every layout input, read on the UI thread so the worker never
+    /// touches the parameter state.</summary>
+    private DataRegionInputs CaptureDataRegionInputs()
+    {
+        string directory, label, totalText, innerText, outerText;
+        string pitchLinear, pitchQuadratic, pitchCubic;
+        bool filesAtOuterRing;
+        switch (Family)
+        {
+            case OpticalDiscFamily.Dvd:
+                directory = _state.DvdDataDirectory;
+                label = _state.DvdVolumeLabel;
+                totalText = _state.DvdTotalSectors;
+                innerText = _state.DvdInnerRadius;
+                outerText = _state.DvdOuterRadius;
+                pitchLinear = _state.DvdPitchLinear;
+                pitchQuadratic = _state.DvdPitchQuadratic;
+                pitchCubic = _state.DvdPitchCubic;
+                filesAtOuterRing = _state.DvdFilesAtOuterRing;
+                break;
+            case OpticalDiscFamily.BluRay:
+                directory = _state.BdDataDirectory;
+                label = _state.BdVolumeLabel;
+                totalText = _state.BdTotalSectors;
+                innerText = _state.BdInnerRadius;
+                outerText = _state.BdOuterRadius;
+                pitchLinear = _state.BdPitchLinear;
+                pitchQuadratic = _state.BdPitchQuadratic;
+                pitchCubic = _state.BdPitchCubic;
+                filesAtOuterRing = _state.BdFilesAtOuterRing;
+                break;
+            default:
+                directory = _state.CdDataDirectory;
+                label = _state.CdVolumeLabel;
+                totalText = _state.CdSectors;
+                innerText = _state.CdInnerRadius;
+                outerText = _state.CdOuterRadius;
+                pitchLinear = _state.CdPitchLinear;
+                pitchQuadratic = _state.CdPitchQuadratic;
+                pitchCubic = _state.CdPitchCubic;
+                filesAtOuterRing = _state.CdFilesAtOuterRing;
+                break;
+        }
+
+        (string innerPrompt, string outerPrompt) = Family switch
+        {
+            OpticalDiscFamily.Dvd => ("内半径", "外半径"),
+            OpticalDiscFamily.BluRay => ("蓝光内半径", "蓝光外半径"),
+            _ => ("内半径", "外半径"),
+        };
+        string directoryPath = directory.Trim();
+        long totalSectors = ParameterParser.ParsePositiveLong(totalText, L.T("总扇区数"));
+        return new DataRegionInputs(
+            Family,
+            directoryPath,
+            string.IsNullOrWhiteSpace(label) ? Family switch
+            {
+                OpticalDiscFamily.Dvd => "DISC_IMAGE",
+                OpticalDiscFamily.BluRay => "BD_IMAGE",
+                _ => "CD_IMAGE",
+            } : label.Trim(),
+            FilesAtOuterRing: directoryPath.Length > 0 && filesAtOuterRing,
+            totalSectors,
+            // The guide must plan with the same capacity the export writes: the outer-ring
+            // bleed cap is part of the resolved limit, not a separate drawing-only rule.
+            _state.GetUsableSectors(Family),
+            ParameterParser.ParsePositiveDouble(innerText, L.T(innerPrompt)),
+            ParameterParser.ParsePositiveDouble(outerText, L.T(outerPrompt)),
+            ParameterParser.ParseDouble(pitchLinear, L.T("相对一次项")),
+            ParameterParser.ParseDouble(pitchQuadratic, L.T("相对二次项")),
+            ParameterParser.ParseDouble(pitchCubic, L.T("相对三次项")));
     }
 
     private static double ParseMm(string raw, double fallback)
@@ -372,11 +701,14 @@ public partial class DesignViewModel : ObservableObject
     /// while opening. Distinct paths decode once, in parallel. The result belongs to the
     /// caller: keeping it off this view model means a superseded open cannot leak its images
     /// into the next project.</summary>
-    public async Task<Dictionary<string, (BitmapSource? Image, BitmapSource? Thumbnail)>> PreloadLayerImagesAsync(
+    public Task<Dictionary<string, (ImageSource? Image, ImageSource? Thumbnail)>> PreloadLayerImagesAsync(
         IReadOnlyList<ProjectLayer> layers)
+        => DecodePathsAsync(layers.Select(layer => layer.ImagePath));
+
+    private static async Task<Dictionary<string, (ImageSource? Image, ImageSource? Thumbnail)>> DecodePathsAsync(
+        IEnumerable<string> rawPaths)
     {
-        string[] paths = layers
-            .Select(layer => layer.ImagePath)
+        string[] paths = rawPaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -387,7 +719,7 @@ public partial class DesignViewModel : ObservableObject
 
         return await Task.Run(() =>
         {
-            Dictionary<string, (BitmapSource? Image, BitmapSource? Thumbnail)> map =
+            Dictionary<string, (ImageSource? Image, ImageSource? Thumbnail)> map =
                 new(StringComparer.OrdinalIgnoreCase);
             object gate = new();
             Parallel.ForEach(
@@ -395,8 +727,11 @@ public partial class DesignViewModel : ObservableObject
                 new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) },
                 path =>
                 {
-                    (BitmapSource? Image, BitmapSource? Thumbnail) entry =
-                        (DesignComposer.DecodeFrozenImage(path), DesignComposer.DecodeThumbnail(path));
+                    ImageSource? image = DesignComposer.DecodeFrozenImage(path);
+                    ImageSource? thumbnail = image is DrawingImage
+                        ? image
+                        : DesignComposer.DecodeThumbnail(path);
+                    (ImageSource? Image, ImageSource? Thumbnail) entry = (image, thumbnail);
                     lock (gate)
                     {
                         map[path] = entry;
@@ -408,8 +743,9 @@ public partial class DesignViewModel : ObservableObject
 
     public void LoadLayers(
         IReadOnlyList<ProjectLayer> layers,
-        IReadOnlyDictionary<string, (BitmapSource? Image, BitmapSource? Thumbnail)>? preloadedImages = null)
+        IReadOnlyDictionary<string, (ImageSource? Image, ImageSource? Thumbnail)>? preloadedImages = null)
     {
+        _importGeneration++;
         _suppressLayerEvents = true;
         try
         {
@@ -430,10 +766,10 @@ public partial class DesignViewModel : ObservableObject
                     RotationDeg = layer.RotationDeg,
                     Scale = layer.Scale,
                 };
-                (BitmapSource? Image, BitmapSource? Thumbnail)? preloaded = null;
+                (ImageSource? Image, ImageSource? Thumbnail)? preloaded = null;
                 if (layer.ImagePath is { Length: > 0 } path
                     && preloadedImages is not null
-                    && preloadedImages.TryGetValue(path, out (BitmapSource? Image, BitmapSource? Thumbnail) cached))
+                    && preloadedImages.TryGetValue(path, out (ImageSource? Image, ImageSource? Thumbnail) cached))
                 {
                     preloaded = cached;
                 }
@@ -472,6 +808,7 @@ public partial class DesignViewModel : ObservableObject
 
     public void ClearLayers()
     {
+        _importGeneration++;
         _suppressLayerEvents = true;
         try
         {
@@ -484,14 +821,36 @@ public partial class DesignViewModel : ObservableObject
         }
 
         _compositeRevision++;
-        _previewRenderedRevision = -1;
         _exportRenderedRevision = -1;
+        _compositeTimer.Stop();
         OnPropertyChanged(nameof(HasLayers));
         CanvasChanged?.Invoke();
         CompositeRendered?.Invoke(null);
+        AdoptPreviewCompositePath(null);
     }
 
-    /// <summary>Stored bottom-first; panel order is the reverse.</summary>
+    internal void OnWindowClosed()
+    {
+        _windowClosed = true;
+        _compositeRevision++;
+        _dataRegionRevision++;
+        _dataRegionPending = false;
+        _compositeTimer.Stop();
+        _dataRegionTimer.Stop();
+        Tone.OnWindowClosed();
+        RetryPendingCompositeDeletes();
+        TryDeleteOrEnqueueComposite(_lastPreviewCompositePath);
+        TryDeleteOrEnqueueComposite(_previousPreviewCompositePath);
+        _lastPreviewCompositePath = null;
+        _previousPreviewCompositePath = null;
+    }
+
+    internal Task WaitForPendingWorkAsync()
+        => Task.WhenAll(_inFlightWork.WaitForAllAsync(), Tone.WaitForPendingRendersAsync());
+
+    /// <summary>Stored bottom-first; panel order is the reverse. Rebase each scale onto
+    /// the current canvas diameter so reopening preserves its physical size after
+    /// geometry or usable-capacity edits, without changing the live layer.</summary>
     public IReadOnlyList<ProjectLayer> CaptureLayers()
         => Layers
             .AsEnumerable()
@@ -504,7 +863,7 @@ public partial class DesignViewModel : ObservableObject
                 layer.TranslateXMm,
                 layer.TranslateYMm,
                 layer.RotationDeg,
-                layer.Scale))
+                layer.Scale * (Math.Max(layer.BaseWidthMm, layer.BaseHeightMm) / (2 * ContentOuterRadiusMm))))
             .ToList();
 
     // ---- Composite pipeline ----
@@ -512,6 +871,11 @@ public partial class DesignViewModel : ObservableObject
     /// <summary>Schedules the debounced preview composite.</summary>
     public void ScheduleComposite()
     {
+        if (_windowClosed)
+        {
+            return;
+        }
+
         _compositeRevision++;
         _compositeTimer.Stop();
         _compositeTimer.Start();
@@ -538,43 +902,110 @@ public partial class DesignViewModel : ObservableObject
         return items;
     }
 
-    private async Task RenderPreviewCompositeAsync()
+    private static string GetFamilyCacheTag(OpticalDiscFamily family) => family switch
     {
-        long revision = _compositeRevision;
-        List<DesignLayerRenderItem> items = BuildRenderItems();
-        string? outputPath = null;
-        if (items.Count > 0)
-        {
-            try
-            {
-                outputPath = TempFiles.GetCacheFilePath(
-                    Family switch
-                    {
-                        OpticalDiscFamily.Dvd => "design-composite-dvd.png",
-                        OpticalDiscFamily.BluRay => "design-composite-bd.png",
-                        _ => "design-composite-cd.png",
-                    });
-                await StaWorker.RunAsync(() =>
-                {
-                    DesignComposer.Render(items, CanvasOuterRadiusMm, PreviewCompositeSize, outputPath);
-                    return 0;
-                });
-            }
-            catch (Exception exception)
-            {
-                _shell.AppendLog(JobDiagnostics.FormatLog(L.T("设计合成失败"), exception));
-                _shell.ShowToast(L.T("设计合成失败"), exception.Message, ToastKind.Error);
-                return;
-            }
-        }
+        OpticalDiscFamily.Dvd => "dvd",
+        OpticalDiscFamily.BluRay => "bd",
+        _ => "cd",
+    };
 
-        if (revision != _compositeRevision)
+    private void AdoptPreviewCompositePath(string? nextPath)
+    {
+        string? expired = _previousPreviewCompositePath;
+        _previousPreviewCompositePath = _lastPreviewCompositePath;
+        _lastPreviewCompositePath = nextPath;
+        // Retry previously locked files first, then retire the expired composite while keeping
+        // any still-locked file in a bounded pending list instead of leaking it on disk.
+        RetryPendingCompositeDeletes();
+        TryDeleteOrEnqueueComposite(expired);
+    }
+
+    private void TryDeleteOrEnqueueComposite(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || TempFiles.TryDeleteTemporaryFile(path))
         {
             return;
         }
 
-        _previewRenderedRevision = revision;
-        CompositeRendered?.Invoke(outputPath);
+        if (_pendingDeleteCompositePaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (_pendingDeleteCompositePaths.Count >= MaxPendingCompositeDeletes)
+        {
+            _pendingDeleteCompositePaths.RemoveAt(0);
+        }
+
+        _pendingDeleteCompositePaths.Add(path);
+    }
+
+    private void RetryPendingCompositeDeletes()
+    {
+        for (int index = _pendingDeleteCompositePaths.Count - 1; index >= 0; index--)
+        {
+            if (TempFiles.TryDeleteTemporaryFile(_pendingDeleteCompositePaths[index]))
+            {
+                _pendingDeleteCompositePaths.RemoveAt(index);
+            }
+        }
+    }
+
+    private Task RenderPreviewCompositeAsync()
+        => _inFlightWork.Track(RenderPreviewCompositeCoreAsync());
+
+    private async Task RenderPreviewCompositeCoreAsync()
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        long revision = _compositeRevision;
+        List<DesignLayerRenderItem> items = BuildRenderItems();
+        string? outputPath = null;
+        bool keepOutput = false;
+        try
+        {
+            if (items.Count > 0)
+            {
+                try
+                {
+                    long sequence = ++_previewRenderSequence;
+                    outputPath = TempFiles.GetCacheFilePath($"design-composite-{GetFamilyCacheTag(Family)}-{sequence}.png");
+                    await StaWorker.RunAsync(() =>
+                    {
+                        DesignComposer.Render(items, CanvasOuterRadiusMm, PreviewCompositeSize, outputPath);
+                        return 0;
+                    });
+                }
+                catch (Exception exception)
+                {
+                    if (!_windowClosed)
+                    {
+                        _shell.AppendLog(JobDiagnostics.FormatLog(L.T("设计合成失败"), exception));
+                        _shell.ShowToast(L.T("设计合成失败"), L.Error(exception), ToastKind.Error);
+                    }
+                    return;
+                }
+            }
+
+            if (_windowClosed || revision != _compositeRevision)
+            {
+                return;
+            }
+
+            AdoptPreviewCompositePath(outputPath);
+            keepOutput = true;
+            CompositeRendered?.Invoke(outputPath);
+        }
+        finally
+        {
+            if (!keepOutput)
+            {
+                TryDeleteOrEnqueueComposite(outputPath);
+            }
+        }
     }
 
     /// <summary>Renders (or reuses) the export-quality composite for a generation job.
@@ -592,13 +1023,7 @@ public partial class DesignViewModel : ObservableObject
         }
 
         List<DesignLayerRenderItem> items = BuildRenderItems();
-        string outputPath = TempFiles.GetCacheFilePath(
-            Family switch
-            {
-                OpticalDiscFamily.Dvd => "design-composite-dvd-export.png",
-                OpticalDiscFamily.BluRay => "design-composite-bd-export.png",
-                _ => "design-composite-cd-export.png",
-            });
+        string outputPath = TempFiles.GetCacheFilePath($"design-composite-{GetFamilyCacheTag(Family)}-export.png");
         await StaWorker.RunAsync(() =>
         {
             DesignComposer.Render(items, CanvasOuterRadiusMm, RingImageQuality.GenerationSize, outputPath);

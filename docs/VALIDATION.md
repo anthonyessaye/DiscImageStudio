@@ -4,6 +4,117 @@
 
 ## 本地验证
 
+2026-11-13，CD 音频两处修复（从 CD-Extra 拆出单独提交）：CD 音轨读回预览接受 WAVE_FORMAT_EXTENSIBLE 封装的 44.1 kHz、16 位立体声 PCM（cbSize ≥ 22、有效位 16、声道掩码 0 或前左／前右、子格式为 PCM），浮点、24 位和多声道仍然拒绝；随盘文件使 CD 输出变为 ISO 后，去掉随盘文件时恢复之前选择的 `.raw` 或 `.wav`，打开工程时按该工程保存的输出路径重置这一选择。Release solution 构建零警告、零错误，DVD 引擎 selftest 与完整 ArchitectureTests 通过；只含 EXTENSIBLE 修复的第一个提交单独构建并跑完整回归也通过。新增回归：测试 WAV 改写为 40 字节 EXTENSIBLE fmt 块后，读回预览与普通 PCM 逐像素一致，浮点子格式、20 位有效位和环绕声道掩码仍被拒绝；RAW／WAV 输出经 ISO 往返后恢复；经 `ProjectSession` 先打开 RAW 工程、再打开以 ISO 保存且带随盘文件的工程，去掉文件后得到 `.wav`。分别撤回 EXTENSIBLE 判断、RAW 恢复和打开工程时的重置，对应断言都会失败。仅在 Windows 上验证；不涉及界面布局、音轨编码与刻录路径，未执行实盘刻录。
+
+English: two CD audio fixes, split out of the CD-Extra work so they can be merged on their own. The CD track read-back preview accepts WAVE_FORMAT_EXTENSIBLE 44.1 kHz 16-bit stereo PCM (cbSize ≥ 22, 16 valid bits, channel mask 0 or front left/right, PCM sub-format) and still rejects float, 24-bit and multichannel files. After disc files have turned the CD output into an ISO, removing them restores the `.raw` or `.wav` chosen before, and opening a project resets that choice from the project's saved output path. The Release solution build has zero warnings and errors, the DVD engine selftest and the complete ArchitectureTests pass, and the first commit (the EXTENSIBLE fix alone) also builds and passes the complete suite on its own. New regressions: a test WAV rewritten with a 40-byte extensible fmt chunk previews pixel-identically to the plain PCM file, while a float sub-format, 20 valid bits and a surround channel mask stay rejected; RAW and WAV outputs survive a round trip through an ISO; loading a RAW project and then a project saved as an ISO with disc files through `ProjectSession` gives `.wav` once the files are removed. Reverting the EXTENSIBLE check, the RAW restore or the reset on project load each makes the matching assertion fail. Validated on Windows only; UI layout, track encoding and burning are unchanged, and no disc was burned.
+
+2026-11-09，应用内更新：Windows 便携单文件 EXE 的关于页新增「检查更新」，读取上游 `releases/latest/download/latest.json`，按处理器架构选择 EXE，校验长度与 SHA-256 后由临时 PowerShell 辅助进程在应用退出后替换并重启；替换失败或新版本在启动后 20 秒内未写入健康标记时恢复旧 EXE，脚本未发出启动信号时应用保持打开。Release solution 构建零警告、零错误，完整 ArchitectureTests 通过，新增检查覆盖 SemVer 解析与排序、清单版本／标签／URL／哈希／大小拒绝、缺失架构资产、辅助脚本语法、启动信号、等待期间不替换文件；发布工具 59 项测试通过，覆盖 `latest.json` 的版本、标签、URL、哈希、字节数和 LF 输出。辅助脚本另在临时目录用 `cmd.exe` 替身完成真实替换、重启、备份与标记清理，并用启动即退出的替身验证回滚和错误日志。关于页在 zh-CN、cs、en、es、tr 下离屏检查，按钮位于 GitHub 左侧且无溢出。未执行公开 Release 的真实更新检查（`releases/latest` 在发布前不存在），未验证 ARM64 实机和商店版；更新包未签名，发布后需按[发布指南](RELEASING.md)用上一正式版复验。
+
+English: the About page of the portable Windows EXE now checks the upstream `latest.json`, selects the architecture asset, verifies its length and SHA-256, and replaces the running EXE through a temporary PowerShell helper after exit. A failed replacement, or a new build that does not write its health marker within 20 seconds of starting, restores the old EXE; a missing helper readiness signal keeps the app open. The Release solution build completed with zero warnings/errors and the complete architecture suite passed, including SemVer ordering, manifest validation and rejection, helper syntax, readiness, and no replacement before exit. All 59 release-tooling tests passed. The helper was exercised end to end with `cmd.exe` stand-ins for replacement/restart and for startup-failure rollback. About-page snapshots in zh-CN, cs, en, es and tr were inspected. A live check against a public release, ARM64 hardware and the Store package were not tested; the packages remain unsigned, so post-publication verification with the previous stable EXE is required.
+
+图片拖拽导入：`dotnet run --project tests/DiscImageStudio.ArchitectureTests --configuration Release -- --test-image-drop` 覆盖设计页拖入多图、大小写扩展名、混合文件／目录过滤、损坏图片提示、子控件事件路由、仅移动来源与非文件拖动拒绝、拖动中文件消失和任务忙碌保护（含导入按钮禁用），并复核已有图层排序。设置 `DISC_IMAGE_STUDIO_UI_SNAPSHOTS` 可输出 `design-image-drop.png` 离屏截图。手工验收：从资源管理器将单张或多张 PNG／JPEG／BMP／TIFF／GIF 拖到设计页画布或图层区，确认复制光标、图层添加和等比例适配；拖入非图片显示禁止光标；任务执行期间「导入图片」按钮应禁用，拖入同样显示禁止光标。
+
+2026-11-08，使用 .NET SDK 10.0.100 完成拖拽导入验证：Release solution 构建零警告、零错误，`--test-image-drop`、DVD `selftest` 和完整 ArchitectureTests 全部通过。构建／测试日志位于 `tmp/image-drop-*.log`，离屏截图 `artifacts/image-drop/design-image-drop.png` 已检查。拖放事件由 WPF 回归程序构造；Windows x64 自包含测试版通过打包自检及界面启动检查，用户已确认实际拖拽导入测试成功。
+
+2026-11-08 评审补充：悬停只按扩展名给出复制光标，落下时再次校验文件存在，避免在网络路径上每次 `DragOver` 都查询文件系统；任务状态变化会刷新导入命令，运行期间「导入图片」按钮禁用。使用 .NET SDK 10.0.114 重跑 Release 构建、`--test-image-drop` 和完整 ArchitectureTests，均通过。
+2026-11-07，DVD+RW 覆写（#203）：新增 `OpticalBurnRequest.OverwriteRewritableMedia`，勾选后通过 `IDiscFormat2Data::ForceOverwrite` 覆写已格式化的 DVD+RW，非空白盘只在 IMAPI 报告 `OVERWRITE_ONLY`（0x1）时放行，容量按盘片总扇区数计算。实盘验证一次：MATSHITA DVD+-RW UJ8B1（固件 D.03）+ RITEK DVD+RW（`PhysicalMediaType=DVD+RW`），IMAPI 数据格式，自动选择最低的 2.4×（1623 sectors/s），2,295,104 扇区（4,700,372,992 字节）。刻录前 `MediaState=0x00000001`、`MediaPhysicallyBlank=False`、`MediaHeuristicallyBlank=False`（盘上已有旧图案）；勾选后设备设置 `ForceOverwrite=True`，事件流 `StartLba=0`、`LastWrittenLba=2,295,103`，写入调用返回后会话正常关闭，`ElapsedMs=1,500,173`，盘面图案可见。本次未做读回比对，也没有其他光驱、固件或盘片的数据；覆写耗时包含整盘写入本身，日志中没有单独的长时间格式化阶段。
+
+Release solution 构建通过（0 警告、0 错误）；完整 ArchitectureTests 通过（最终输出 `architecture-selftest: all checks passed`），其中新增的 `dvd-rewritable-overwrite` 覆盖空白盘、显式覆写、总容量边界、一次性盘拒绝和容量上报；DVD 引擎 `selftest` 通过。以上自动化检查不访问光驱。
+
+English: DVD+RW overwrite support sets `IDiscFormat2Data::ForceOverwrite` for a non-blank disc that IMAPI reports as `OVERWRITE_ONLY` (0x1), and sizes the capacity check from the disc total. One physical burn was validated: MATSHITA DVD+-RW UJ8B1 (firmware D.03) with a RITEK DVD+RW at 2.4×, 2,295,104 sectors; the disc reported `MediaState=0x00000001` with previous contents, `ForceOverwrite=True` was applied, the event stream went from `StartLba=0` to `LastWrittenLba=2,295,103`, and the session closed normally after 1,500,173 ms with a visible drawing. No read-back comparison and no data from other drives, firmware or media yet.
+
+2026-11-08，#233 卷标长度审查：CD／DVD 的 Joliet 标签超过 16 个字符时在写入前报错，不再由 `Iso9660ImageWriter` 静默截断；蓝光 UDF 标签保持 32 个字符，不受影响。回归验证 16／17 字符边界、PVD 32 字节与 SVD UCS-2 描述符中的实际写入值、空白卷标回退、BD 放行和中英文报错文案。导出页卷标输入限制为 16 个字符并显示提示，DVD 导出页离屏截图 `artifacts/issue233/export-dvd.png` 已核对；Release 构建零警告、零错误，DVD `selftest` 与完整 ArchitectureTests 通过。未执行实盘刻录。
+
+2026-11-07，#184 参数保存流程：CD／DVD／BD 切换预设时同步高级预览的半径和三项轨距系数；工程设置保存预设成功后立即应用并按新 ID 选中，取消后保留该次保存，后续未确认输入不应用。覆盖同名条目、新建工程隔离、命名取消、保存失败、仅改名保留手工实测值和 BD 极性。
+
+标定记录回归覆盖已确认但尚未应用／应用后的拟合保存重开、所选候选与预测恢复、原 Target 冻结、旧记录兼容、取消确认／更改点位后的失效、无效目标和候选校验，以及加载期间切换候选和取消加载不会误恢复确认。原有照片流程测试同步验证新的恢复行为。
+
+Release solution 构建通过（0 警告、0 错误）；`--test-parameter-persistence`、DVD `selftest` 和完整 ArchitectureTests 均通过，完整输出为 `architecture-selftest: all checks passed`，日志位于 `artifacts/parameter-persistence/architecture-tests.log`。测试进程的 `TEMP`／`TMP` 指向仓库 `tmp`，避免沙箱限制默认临时目录的原子重命名。工程设置离屏截图 `artifacts/parameter-persistence/project-settings.png` 已检查。
+
+2026-11-07，#90 周期保护规则更新为 `periodic-9b-16-v1`：每个 2048-byte 扇区只检查偏移 `0, 16, …, 2032`，将 owned 且原始 Q 不是 `A5/9B` 的字节改为 `9B`；完全归属于绘图的纯白扇区计 128 次，已有 `9B` 不计变化。该配方不叠加旧段首 bridge。默认仍关闭，CD／BD 不变；旧 `bridge-9b-v1` sidecar 保持读取兼容，已启用但没有配方字段的旧标靶继续复现 bridge，新建标靶保存周期配方。
+
+本次核对范围：独立逐字节 oracle、偏移 0／16／2032 与非周期位置、全白 128 次／全黑 0 次、已有 `9B` 与其他非 `A5` 值、幂等性、文件／透明／未归属／绘图范围外不改写；分块及标量／SIMD／采样复用／并行确定性；默认关闭输出、精确 Q API 拒绝、ISO／CLI／流式一致性、内外圈文件保护、新旧 sidecar 预览分类、标靶开关与配方冻结及旧记录恢复。
+
+Release solution 构建通过（`--no-restore -m:1 -nr:false -p:UseSharedCompilation=false`，0 警告、0 错误）；`--test-dvd-read-compatibility` 的规则、集成和 UI 回归、DVD 引擎 selftest 以及完整 ArchitectureTests 均通过，完整回归最终输出 `architecture-selftest: all checks passed`。首次默认并行构建退出 1 且未给出诊断，随后单 worker 构建成功；沙箱内专项测试遇到 `File.Move` 的 `UnauthorizedAccessException`，获准在沙箱外重跑后通过，未发现对应代码断言失败。以上检查均未访问光驱。完整回归结束后单独运行新版测速，退出码为 0，结果如下；下方 2026-11-06 的结果和实际队列检查仍仅属于旧 bridge。
+
+新版生成侧测速：Windows X64、.NET 10.0.14、16 个逻辑 CPU，自动并行；完整 DVD-5 几何 2,297,888 sectors、24–58 mm、133.3 nm、起始角 0、旧式二值影调，每次生成前 64 MiB。使用 4096×4096 黑白／彩色透明度图片及原始 2400×2400 标定参考图，恒定轨距与三次系数 `(0.00012, -0.00008, 0.00004)`，分别关闭／开启采样复用，共 12 个场景。**所有场景均开启新保护，表中的开关仅指采样复用。** 每项预热一次后三轮取中位数，计时包含完整生成调用的解码、初始化、首批和尾批工作，不写磁盘、不访问光驱。
+
+| 场景 / Fixture | 轨距 / Pitch | 复用关闭 / Reuse off MiB/s | 复用开启 / Reuse on MiB/s |
+| --- | --- | ---: | ---: |
+| 标定参考图 / Reference | 恒定 / Constant | 49.49 | 190.36 |
+| 标定参考图 / Reference | 三次 / Cubic | 69.26 | 187.06 |
+| 黑白图片 / Binary | 恒定 / Constant | 60.07 | 143.27 |
+| 黑白图片 / Binary | 三次 / Cubic | 90.83 | 146.72 |
+| 彩色透明度 / Colour-alpha | 恒定 / Constant | 45.18 | 45.88 |
+| 彩色透明度 / Colour-alpha | 三次 / Cubic | 57.51 | 55.15 |
+
+全部场景的最低中位数为 45.18 MiB/s，默认开启采样复用时为 45.88 MiB/s；所有单次测量中的最低值为 41.68 MiB/s。DVD 24× 需要 33.24 MB/s，即约 31.7001 MiB/s。这些本机场景的生成吞吐达到 24× 需求，但本次没有测量实际缓冲队列、设备写入或实盘读回，不能据此保证任意机器与负载下均无供数中断；旧版队列测试也不能替代新版测试。原始分轮数据在 `artifacts/issue90-periodic-guard/benchmark.log`。
+
+复现新版测速（先完成 Release 构建）：
+
+```powershell
+dotnet tests/DiscImageStudio.ArchitectureTests/bin/Release/net10.0-windows/DiscImageStudio.ArchitectureTests.dll --benchmark-dvd-read-compatibility
+```
+
+外部硬件证据为 [#90 comment-6693099737](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/issues/90#issuecomment-6693099737)：报告者称原镜像起始即报 medium error，经 [every16 脚本](https://github.com/bczhc/dvd-tools/blob/master/src/bin/dvd-guard-every16.rs) 或另一种段首处理后可全盘读回。该反馈支持此测试环境中的可读性改善，不是本程序新实现的实盘测试，也未证明所有介质、驱动器或盘面光学对比度相同。纹理和对比度可能变化，仍需同图对照。
+
+English: the new `periodic-9b-16-v1` recipe checks fixed offsets 0, 16, …, 2032 and changes only owned bytes whose original scrambled Q is neither `A5` nor `9B`; an entirely owned white sector has 128 changes. It does not add the legacy run-start bridge. Regression covers an independent byte oracle, ownership/range protection, repeatability across chunks and execution modes, output parity, sidecar interpretation and frozen legacy/new calibration recipes. The single-worker Release solution build completed with zero warnings/errors; the focused guard/integration/UI tests, DVD selftest and complete architecture suite passed. An initial parallel build exited without diagnostics, and a sandbox `File.Move` permission failure was resolved by an approved test run outside the sandbox.
+
+The new benchmark ran separately after the complete suite and exited successfully. Its 12 cases all enable the periodic guard; off/on in the table means sample reuse. On X64 .NET 10.0.14 with 16 logical CPUs, each complete call generates the first 64 MiB of full DVD-5 geometry and includes decoding, initialization and the final batch. Fixtures use 4096² binary/colour-alpha images and the original 2400² reference, constant/cubic pitch, one warm-up and median-of-three measurement. The lowest case median was 45.18 MiB/s, or 45.88 MiB/s with default reuse enabled; the lowest individual run was 41.68 MiB/s, against 31.7001 MiB/s for DVD 24×. These local producer fixtures exceed the 24× throughput requirement; no disk output, real queue, recorder or physical readback was measured. The old bridge's queue results below are historical, not evidence for the new recipe. The linked external-script report describes full-disc readback in the reporter's setup, not universal media support or a hardware validation of this implementation. The option remains experimental and off by default; texture and contrast may change, and CD/BD are unchanged.
+
+2026-11-07，#183 提交前复查：修正 BD 缩小可用容量后，预览逐像素重复构造几何的问题，改为在渲染入口缓存有效外半径；新建 CD 固定地址粗标要求完整包含最外侧测量边界及后续浅色留白，旧冻结记录保持原样。新增回归用外圈标记识别 CD／DVD 错用几何尺度导致的裁边，验证 BD 普通图片流式缩短后与完整输出前缀逐字节一致；另检查三次轨距 BD 的外缘像素、两种预览路径一致、常轨距／三次轨距短 ISO 读回，以及 CD 粗标容量的不足、临界值、正常值和旧记录恢复。最终 Release 构建零警告、零错误，容量专项、DVD selftest 和完整 ArchitectureTests 全部通过。日志为 `artifacts/usable-sectors/build-review.log`、`focused-review.log`、`dvd-selftest-review.log` 和 `architecture-review.log`。未执行实盘刻录。
+
+English: the pre-commit review added cached BD preview radii and qualification of new CD coarse targets against their fixed outer boundary. Outer-ring fixtures detect incorrect CD/DVD image scaling; BD stream-prefix, reduced-capacity preview/readback and CD calibration boundary regressions passed. The final Release build, focused capacity checks, DVD selftest and complete architecture suite passed; no physical disc was used.
+
+2026-11-07，可用扇区与几何容量分离（#183）：最终 Release solution 构建通过（`--no-restore -m:1 -nr:false`，0 警告、0 错误），DVD 引擎 selftest、完整 ArchitectureTests 和容量／界面专项回归全部通过。新增检查覆盖内置预设可用数、旧预设缺省预留、显式值不重复扣减、工程／预设／标定记录往返、非对齐的 DVD 几何总数保留，以及 CD／DVD／BD 的输出长度与写入对齐。生成回归验证原始几何不变、画面按可用范围映射、文件系统在最终容量内完整布局、sidecar 恢复；设计图层在可用容量改变后保存／重开保持实际尺寸与合成像素。流式回归对照完整标定输出前缀，确认设备容量缩小时只截尾且不改保存的标定参数。设备替身覆盖 DVD 直接使用 Free、CD 单次预留与严格 DAO lead-out 边界、BD 原有完整布局限制，以及标定读取分别填入总数和可用数。
+
+新建／编辑工程与标定页离屏截图已目视检查，中英文几何总数／可用数可完整显示；本地化回归同时通过。日志和截图位于 `artifacts/usable-sectors/`，完整回归日志为 `architecture-final.log`；测试 `TEMP`／`TMP` 指向该目录的 `temp` 子目录。沙箱内文件原子替换受限，最终完整回归在不受该限制的执行环境复跑通过。未访问刻录设备、未执行实盘刻录；此次调整容量、图像坐标范围与布局，不改 ECC／EFM 等编码算法，DVD selftest 覆盖项不变。
+
+English: the final Release solution build completed with zero warnings/errors; DVD selftest, the complete architecture suite, and focused capacity/UI checks passed. Regression covers explicit usable counts without double deductions, legacy preset defaults, geometry preservation, aligned output, device capacity limits, image scaling, complete file layouts, metadata persistence, and stable saved layers. Truncated calibration streams match the full output prefix. Project/calibration offscreen screenshots were inspected. No optical device or physical burn was used; encoding algorithms and the DVD selftest scope are unchanged.
+
+2026-11-07，DVD／BD 详细诊断补齐：最终 Release solution 构建通过（`--no-restore -m:1 -nr:false`，0 警告、0 错误），DVD 引擎 selftest 和完整 ArchitectureTests 全部通过。新增回归覆盖所有 IMAPI 物理盘片类型、可选字段独立失败、DVD 设备操作顺序／容量／速度／校验失败阻断，以及在事件退订、取消注册注销和源流销毁前保存原始写入异常与快照；用阻塞的取消回调确认失败记录不会被清理延迟。BD 回归覆盖完整介质与轨道上下文、真实 MMC sense 保留、写入／刷新／关闭／释放失败及取消，检查未增加设备查询或改变清理顺序。CD 既有诊断与流式缓冲回归同时通过。未创建刻录设备、未执行实盘刻录；无 GUI 布局或编码链改动，selftest 覆盖项不变。日志位于 `artifacts/burn-diagnostics/`，测试 `TEMP`／`TMP` 使用该目录的 `temp` 子目录。
+
+English: the final Release solution build completed with zero warnings/errors; DVD selftest and the complete architecture suite passed. New checks cover shared physical media identification, DVD operation order and failure snapshots before event/cancellation cleanup, and BD cached media/track context, original MMC sense, finalization failures and cancellation. Existing CD and stream diagnostics also passed. No recorder or physical disc was used; the change adds diagnostics without changing encoded output or media support.
+
+2026-11-07，CD DAO 详细诊断（#182）：Release solution 构建通过（`--no-restore -m:1 -nr:false`，0 警告、0 错误），DVD 引擎 selftest 和完整 ArchitectureTests 全部通过。新增回归覆盖 CD-R/CD-RW 与未细分类型、可选 COM 属性失败、请求／实际速度与容量上下文、原始 `0xC0AA0301` 异常保留、清理前快照、日志回调异常隔离、导入区每两秒事件节流、IMAPI 缓冲字段来源与事件时间，以及流快照不消费数据、Seek／读取区分、队列背压、生成异常和取消。对照 CD 音轨／数据 DAO 及流式进度项目复核：写入格式和容量限制不变、负 LBA 仍不计载荷进度，异常后只读取缓存并保持一次介质释放。未创建刻录设备、未执行实盘刻录，不能据此认定 #182 已修复；高层 IMAPI 不提供的命令级 SCSI sense 明确记为不可用。无 GUI 布局或编码链改动，selftest 覆盖项不变。日志在 `artifacts/cd-burn-diagnostics/`；测试进程的 `TEMP`／`TMP` 指向其 `temp` 子目录，以避开系统临时目录的文件替换权限限制。
+
+English: the Release solution build, DVD selftest and complete architecture suite passed. New CD DAO checks cover media identification, optional telemetry failures, original exception and pre-cleanup context, throttled lead-in snapshots, IMAPI buffer provenance, and non-consuming producer/queue diagnostics. No device or physical burn was used; command-level sense remains explicitly unavailable through the existing RawCD API, and this change does not establish a fix for #182.
+
+2026-11-06 影调预览统一：Release solution 构建为零警告、零错误，完整 ArchitectureTests 和 DVD 引擎 selftest 通过；离屏检查三盘型无文件、内圈文件、外圈文件及 CD 自定义半径宽版面板。日志位于 `artifacts/tone-preview/`，截图位于 `artifacts/tone-preview-ui/screenshots/`。此次仅改变预览呈现，未改动音轨、数据盘或流式刻录的输出字节。
+
+影调预览回归：`TonePreviewTests` 通过真实设计合成与状态刷新链检查 CD/DVD/BD 的 512×512 输出、透明中孔和记录区外遮罩、实际内外圈文件布局、切换文件夹/几何后的刷新、连续更新淘汰旧结果，以及错误/关闭工程时清除旧图；原图与合成图哈希保持不变。`CdPreviewMaskTests` 对比音轨和数据盘的源图投影与成品回读，检查稀疏采样下环内仍为不透明白色，并用 59.5 mm 外半径确认显示适配不改变 57.5 mm 的源图采样比例。`CdBinaryTests` 同时验证灰阶和几何透明度。
+
+English: tone-preview regression covers all three media at 512×512, recording-area alpha masks, exact file/filesystem ranges, automatic updates, stale-result removal and unchanged source/composite hashes. CD tests compare projection with audio/data readback, retain opaque unsampled pixels inside the ring and verify that fitting a 59.5 mm output radius preserves the 57.5 mm source-image mapping. Offscreen narrow and wide tone-panel snapshots are available in `artifacts/tone-preview-ui/screenshots/`.
+
+2026-11-06，CD 数据盘 ADR3 修复：Release solution 构建通过（0 警告、0 错误），完整架构回归及 DVD 引擎 selftest 通过。新增回归用旧实现复现 ADR3 转换失败，修复后通过；包含独立 CRC 多项式除法、9 个计时/CRC 固定向量、预间隙/数据区/lead-out 边界及 BCD 进位与上限、TOC/ADR1/ADR2 保留和 P/R-W 隔离。Raw P-W 与 Cooked R-W 均完成真实离线 IMAPI 全镜像扫描；音轨整张镜像与独立原生 COM 参考逐字节一致，PCM 字节和音轨 ADR3 保持。原有前向流、部分读取、主通道和内外圈 ISO 回读测试通过。此次只改变数据 DAO 的 ADR3 转换，未改动音轨生成/刻录路径或 GUI；DVD selftest 覆盖项不变。未创建刻录设备，未执行实盘读回。修复边界见 [数据轨 ADR3 修复记录](PHYSICAL_MODEL_AUDIT.md#2026-11-06-cd-数据轨-adr3-修复)，日志在 `artifacts/cd-subcode-fix/`。
+
+最后调整部分读取测试，使其也能接受原生模板在该位置安排 ADR2；随后最终 solution 重建仍为零警告、零错误，三个 CD 子码/RAW 镜像测试再次通过。完整回归日志为 `architecture.log`，最终构建及定向复核为 `build-final.log`、`final-cd-check.log`，均在上述日志目录内。
+
+English: the Release solution build completed with zero warnings/errors; the complete architecture suite and DVD selftest passed. The new regression detects the old data ADR3 behavior. Boundary vectors, an independent CRC oracle and complete native IMAPI images cover the repair in both subchannel formats. Audio remains byte-identical to a direct native reference, including its ADR3 metadata and PCM. After making the partial-read expectation tolerate native ADR2 scheduling, the final solution build and all three CD subcode/RAW image test groups passed again. No optical device was accessed.
+
+2026-11-06，CD 后续风险审计（先于上述修复）：当时只新增独立模型/离线 IMAPI 探针及文档，未改生产代码、未操作光驱，未重跑 solution 构建。23 组真实生成器样本的 CIRC 逆变换及 6,003 个抽样校验码字通过；完整 EFM/同步/合并位检查、126 组对齐与同分选择对照、386 个周期样本及 16 个扩长样本未发现持续 DSV 累积。第二实现独立检查两个完整通道输出的 14,636,496T 和 26,656 个合并位决策。实际子码检查另确认 Mode 1 DAO 保留了音轨 ADR3/ISRC，虽然 CRC 和出现频率均通过，数据轨语义不符合标准；后续修复和验证已记在上方。合法 ADR1 参考子码的 8 组 Mode 1 重跑没有改变持续偏置结论。范围、数据和修复建议见 [CD 完整链路审计](PHYSICAL_MODEL_AUDIT.md#2026-11-06-cd-后续完整编码链与数据轨子码)，材料在 `artifacts/issue90-cd-full/`。
+
+2026-11-06，#90 旧 `bridge-9b-v1` 读取兼容性实验（历史结果）：最终 Release solution 构建通过（0 警告、0 错误），完整架构回归、Windows DVD 引擎 selftest 与通用 CLI selftest 全部通过。新增回归对照独立逐字节 oracle，覆盖 57/58 个纹理字节阈值、前后 64-byte 窗口、扇区末端、已有保护字节、幂等性及逐字节归属；核对默认关闭输出、标量/SIMD/采样复用/并行一致性、精确 Q API 拒绝、ISO/CLI/流式字节一致、内外圈文件保护、版本化 sidecar 与读回预览、冻结的标定参数及旧记录默认关闭。四张中英文离屏截图已目视检查，标定窄栏的新开关完整换行。测试不访问光驱；完整读回和光学对比度需实盘验证。日志在 `artifacts/issue90-build.log`、`issue90-architecture.log`、`issue90-dvd-selftest.log`、`issue90-portable-selftest.log`，截图在 `artifacts/issue90-compat-ui/`。
+
+以下旧 `bridge-9b-v1` 生成侧测速使用 Intel Core i5-1340P、Windows x64、.NET 10.0.14 Release，自动并行 16 workers，关闭 tiered compilation 以减少短任务 JIT 波动；每项预热后输出 128 MiB 到 `Stream.Null`，开关交替，三轮取最低值（十进制 MB/s）。完整单层几何 2,297,888 sectors 的中段 65,536 sectors，三次轨距系数 `(0.18, -0.12, 0.06)`。这是生成吞吐，不包含存储或设备写入。
+
+| 场景 | 保护关闭 MB/s | 保护开启 MB/s |
+| --- | ---: | ---: |
+| 黑白图片 | 294.31 | 232.30 |
+| 彩色与透明度图片 | 122.82 | 116.25 |
+| 解析标定图案 | 103.02 | 99.54 |
+| 按扇区生成环带 | 5162.64 | 1589.95 |
+
+程序按 DVD 1× = 1,385,000 B/s 换算，24× 需要 33.24 MB/s；上述开启保护的最低值为需求的 2.99 倍。限制为 8 workers 的另三轮测试最低为 72.89 MB/s（2.19 倍）。16-worker 开启保护时记录的最大 32 KiB 输出块间隔为 16.78 ms；现有默认队列 64 MiB、预缓冲 32 MiB，在 24× 下预缓冲对应约 1.01 s。这些数据不保证任意 CPU、图片或后台负载下的供数能力。复现程序与原始分轮结果在 `artifacts/issue90-compat-perf/`；实际缓冲管道的节流检查另记如下。
+
+实际流式管道另使用 `GeneratedContentComStream` 默认 64/32 MiB 队列，默认 tiered compilation 和自动并行，对 1025² 彩色透明图片及带文件的混合镜像分别做 24×（33.24 MB/s）和 32×（44.32 MB/s）节流读取。四轮每轮完整生成 131,072 扇区/256 MiB，使用该小容量的完整几何（不是 DVD-5 全盘几何）；未访问光驱。四轮均无生产期间空队列读取、无观察到的供数饥饿、无超过块读取预算的调用；预缓冲 0.425–0.476 s，最大块读取耗时 0.168–1.526 ms，生产期间最小缓冲约 31.5–32 MiB。末尾正常排空单独统计，不当作供数不足。实际消费约 33.23–33.24 / 44.24–44.28 MB/s，生产总时长包含队列背压，不能拿它当纯计算上限。结果在 `artifacts/issue90-compat-perf/pipeline/results.json`，表明这些本机场景可支撑 24×，并通过 32× 供数压力检查；不代表设备支持 32× 或实盘刻录、读回已验证。
+
+English: these historical `bridge-9b-v1` results cover independent boundary/ownership tests and integration for output parity, protected files, sidecar interpretation and frozen calibration settings. On this i5-1340P, the slowest protected producer fixture measured 99.54 MB/s with 16 workers and 72.89 MB/s with 8 workers, versus 33.24 MB/s for DVD 24×. These are warmed Release `Stream.Null` measurements. Four additional 256 MiB tests through the real host queue, consuming at 24× and 32×, showed no active empty-queue reads or read-budget overruns. The queue tests use a complete small-capacity geometry, without an optical device; they do not establish hardware 32× support or physical readback reliability, and they are not measurements of the newer periodic recipe. CD/BD adjustment-bit findings and limitations are documented in [the physical-model audit](PHYSICAL_MODEL_AUDIT.md).
+
+2026-11-06：对照 ECMA-267/359 修正 DVD EFMPlus 状态 3/4 的副 SY6（`0x80440011`），以及 EDC 重复补 32 位零的问题。两项新增回归均先在旧实现复现失败；修正后完整 SYNC 标准向量、实际副 SY6 输出、前缀 DSV、EDC 独立长除法和三种完整数据帧向量通过。Release solution 构建通过（0 警告、0 错误），完整架构回归、Windows DVD 引擎 selftest 和通用 `net10.0` CLI selftest 全部通过。逐表提取、独立 RS/扰码/交织及 9,728 个同步帧解码的审计范围见 [DVD 编码标准复核](DVD_ENGINE.md#编码标准复核2026-11-06)。未执行实盘刻录；#90 的读盘兼容性及 DVD+RW 介质模型尚需单独处理。
+
+正确 EDC 改变了后续调制状态，原 state-control 稀疏交替目标测试在 8 宽候选搜索下得到 987/1936 个错误，未满足既有小于 50% 的质量要求。独立逐位重编码确认评分一致；仅将测试的 BeamWidth 提高为 16 后得到 877/1936，保持原始输入、随机种子、3 轮迭代、重试参数及全部质量/边界断言。生产求解器参数未改动。
+
 2026-11-06：词条回退顺序调整为当前语言 → 英文 → 简体中文 → 原始键，通过 Release solution 构建（0 警告、0 错误）和完整架构回归。验证译文缺失／空白、当前语言优先及格式参数；真实西语标定失败界面保留西语标题，缺译的动态原因在弹窗和底栏回退英文，离屏截图已核对。测试临时补入西语照片及预设词条，确认新增诊断可按语言扩展、重排参数和翻译嵌套说明，测试结束后恢复资源。
 
 2026-11-06：照片矫正及工程、预设校验弹窗的英文补译通过 Release solution 构建（0 警告、0 错误）、完整架构回归和 DVD 引擎 selftest。新增回归触发真实的内外缘不吻合失败，验证直接矫正及恢复已确认照片时的英文弹窗、底栏和误差数值；覆盖英文界面下小数点／小数逗号格式、动态标定版本、参数名后缀、嵌套预设要求、用户文件名与 ID 保留，以及未知外部异常的原文回退。英文失败弹窗离屏截图已核对。
@@ -127,7 +238,7 @@ dotnet run --project src/DiscImageStudio.App --configuration Release --no-build 
 - CD/DVD/BD 三次轨距：独立数值积分的正反向几何、从恒定与非零生成系数开始的重复拟合、已校正直线保留系数、预设/工程/会话往返，以及粗标定只更新半径而保留精细轨距。对应 [#78](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/issues/78) 和 [#92](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/issues/92) 的软件回归，未替代实盘验证。
 - CD/DVD：黑白映射、抖动、sRGB 伽马、文件与流式一致性、SIMD 与标量采样一致性。
 - CD 文件模式：ISO9660/Joliet 中文文件独立读取、内外圈位置及工程保存、文件区预览、原始扇区几何、文件与前向流输出一致。
-- CD 数据 DAO：Mode 1 EDC 与全部 P/Q 校验方程、主通道字节序、导入区及预间隙地址、数据轨 Q 标识与 CRC、前向 Seek 和短读、内外圈 ISO 完整还原；保留铼德预设 359,845 扇区，并使用模拟刻录机验证与音轨共用的容量限制和子通道格式选择（优先 Raw P-W、回退 Cooked R-W、拒绝仅 PQ）。原生 IMAPI 测试只构造内存镜像，不创建刻录设备；两种 2448 字节模板均参与校验。
+- CD 数据 DAO：Mode 1 EDC 与全部 P/Q 校验方程、主通道字节序、导入区及预间隙地址、数据轨 Q 标识与 CRC、ADR3 完整替换为 ADR1、全部区域时间/出现频率和 P/R-W 保留、独立原生音轨镜像逐字节不变、前向 Seek 和短读、内外圈 ISO 完整还原；保留铼德预设 359,845 扇区，并使用模拟刻录机验证与音轨共用的容量限制和子通道格式选择（优先 Raw P-W、回退 Cooked R-W、拒绝仅 PQ）。原生 IMAPI 测试只构造内存镜像，不创建刻录设备；两种 2448 字节模板均参与校验。
 - BD：17PP/EDC/Reed-Solomon、3T/6T 映射与极性、绘图范围清零、UDF 2.01、大于 4 GiB 文件、sidecar 往返与无效边界拒绝。
 - DVD/BD 文件位置：默认内圈兼容、外圈 ISO9660/Joliet 与 UDF 目录独立解析、中文文件内容、完整盘面坐标、不可 Seek 流与文件输出一致、容量及取消保护，以及工程中的位置选项往返。
 - 三态模型：工程 schema 2 往返与 schema 1 升级、预设 schema 4 与旧 schema 合并、`ProjectSession` 的 BD apply/capture。
@@ -136,7 +247,7 @@ dotnet run --project src/DiscImageStudio.App --configuration Release --no-build 
 - 标定刻录来源：CD/DVD/BD 标签与保存参数一致，BD 位长、极性和绘图范围，跨盘型切换、速度查询，以及模拟刻录请求和确认文案。
 - 标定：三次轨距、BD 绘图范围与极性、照片矫正、曲线拟合、会话保存恢复、盘型预设同步与参数精度。
 - 预览与窗口：CD/DVD/BD 投影与读回、多显示器和任务栏边界。
-- 文件区预览：内外圈设计投影和带 sidecar 的成品读回标黄、DVD 三次轨距边界、纯绘图及无效布局信息不标黄、错误目录/容量提示、切换与重置清理。黄色叠加不改变 ISO 数据。
+- 文件区预览：内外圈设计投影和带 sidecar 的成品读回标蓝、DVD 三次轨距边界、纯绘图及无效布局信息不标蓝、错误目录/容量提示、切换与重置清理。蓝色叠加不改变 ISO 数据。
 
 GUI 可通过现有命令离屏生成截图：
 
@@ -148,6 +259,12 @@ dotnet run --project src/DiscImageStudio.App --configuration Release --no-build 
 ```
 
 `--burn-progress` 接受 `write`、`buffer`、`finalize`，使用模拟进度生成界面，不启动实际刻录。2026-10-28 核对了 BD 标定宽屏与 800×650 窄窗口、准备和封盘状态；底部写入量、速率、倍速与进度条均可见。此次另通过 DVD 引擎自检，没有执行实盘刻录。
+
+键盘可达性另用 `ui-focus-probe` 离屏实测：启动真实外壳（夹具光驱）后，用与 Tab 键同一套 MoveFocus 遍历逐工作区走完 Tab 环，报告死胡同与不可达焦点元素，并验证确认弹窗的 Escape 取消动线；退出码非 0 即发现回归。
+
+```powershell
+dotnet run --project src/DiscImageStudio.App --configuration Release --no-build -- ui-focus-probe --output artifacts/validation/focus-report.txt
+```
 
 `build` 工作流另执行模块目录的 DVD 自检、两扇区 CD 输出检查和主页截图。发布单文件 EXE 的附加检查见[发布指南](RELEASING.md)。
 

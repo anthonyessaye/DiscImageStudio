@@ -1,6 +1,6 @@
 <div align="center">
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md) | [Türkçe](README.tr.md) | [Español](README.es.md) | [Čeština](README.cs.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | **English** | [日本語](README.ja.md) | [Türkçe](README.tr.md) | [Español](README.es.md) | [Čeština](README.cs.md) | [Português (Brasil)](README.pt-BR.md)
 
 ![Banner](docs/images/DiscImageStudio_Banner_2.png)
 
@@ -15,15 +15,21 @@ Disc Image Studio is a multi-platform disc-surface image generation and burning 
 ![Contributions welcome](https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
+<a href="https://trendshift.io/repositories/332271?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-332271" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/332271" alt="JiaFeiMiao-K-Cat%2FDiscImageStudio | Trendshift" width="250" height="55"/></a>
+
+<a href="https://discord.gg/rHkD2g7ufH"><img alt="Join the Disc Image Studio Discord community" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+
 </div>
 
 ---
 
 ## Results
 
-![](docs/images/case1.jpg)
-
-![](docs/images/case2.jpg)
+<p align="center">
+  <img src="docs/images/case1.jpg" alt="Disc artwork example" height="300">
+  <a href="https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/issues/61"><img src="docs/images/case-community-61.jpg" alt="Community artwork example (Issue #61)" height="300"></a>
+  <img src="docs/images/case2.jpg" alt="Disc artwork example" height="300">
+</p>
 
 ---
 
@@ -43,7 +49,7 @@ Disc Image Studio converts an image into data that meets the physical-layer cons
 
 ## Quick Start
 
-On Windows, download and run `win-x64.exe`. On Linux or macOS, download the **experimental CLI** archive for your CPU, extract it and run `./disc-image-studio --help`. Each release package includes the .NET runtime. [GitHub Releases](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/releases)
+On Windows x64, download and run the file ending in `win-x64.exe`; on Windows 11 ARM64, choose the native `win-arm64.exe` build. On Linux or macOS, download the **experimental CLI** archive for your CPU, extract it and run `./disc-image-studio --help`. Each release package includes the .NET runtime. [GitHub Releases](https://github.com/JiaFeiMiao-K-Cat/DiscImageStudio/releases)
 
 On a Mac, you can also build the **experimental native app** in this fork. See [Disc Image Studio for Mac](src/DiscImageStudio.Mac/README.md), which includes a demo video.
 
@@ -53,7 +59,7 @@ Choose CD, DVD, or Blu-ray on the home page, specify an output location, and cre
 
 ### 2. Design the Disc Surface
 
-Import an image on the Design page, arrange it using layers, and adjust dithering, gamma, brightness, and grayscale levels in the **Tone** panel on the right.
+Click **Import images** on the Design page, or drag one or multiple images (PNG, JPEG, BMP, TIFF, GIF, and `.svg` vector artwork up to 32 MiB) from Explorer onto the page. Arrange them using layers, and adjust dithering, gamma, brightness, and grayscale levels in the **Tone** panel on the right. Vector `.svg` layers retain sharp vector rendering and `viewBox` proportions while editing and rasterize on demand for preview and export; SVG parsing uses `SharpVectors` with external resources and scripts ignored, and complex `<filter>` effects, masks, or advanced CSS class selectors may degrade or be ignored (flattened static-path SVGs are recommended).
 
 ### 3. Preview and Export
 
@@ -69,7 +75,7 @@ Live burning is experimental. Use only expendable test media.
 - **DVD support**: Supports any DVD. Export ISO images.
 - **Blu-ray support**: Supports any single-layer 25 GB BD-R, with drawing-only mode and UDF 2.01 files. See [ADDING_BLURAY.md](docs/ADDING_BLURAY.md).
 - **Files on disc**: For CD, DVD, and Blu-ray, select a folder and place its files on the inner or outer ring directly from the Design page, or adjust these options on the Export page. The settings are saved with the project.
-- **File region preview**: Hybrid-disc design projections and artifact readback highlight the file region, including the file system, in yellow.
+- **File region preview**: Hybrid-disc design projections and artifact readback highlight the file region, including the file system, in blue.
 - **Media grayscale schemes**: CD and DVD both use two black-and-white levels: `0D / AA` for CD and `A5 / 92` in the DVD scrambled domain. See [PHYSICAL_MODEL_AUDIT.md](docs/PHYSICAL_MODEL_AUDIT.md).
 - **Grayscale dithering tool**: A standalone program can also process a source image into a two-level `0/255` black-and-white PNG. It supports opening or dragging in source images, side-by-side previews, and lossless PNG export. See the [usage and build instructions](tools/FourLevelDither/README.md).
 - **Disc presets**: Built-in disc parameters cover several brands of CD, DVD, and BD. You can also contribute your own calibrated data; see [preset maintenance](docs/DISC_PRESETS.md).
@@ -84,7 +90,7 @@ Disc Image Studio provides an intelligent, precise assisted calibration workflow
 | `P20261004-133519.jpg` | `P20261004-135416.jpg` |
 
 
-See the [assisted calibration guide](docs/CALIBRATION.md) for the workflow and parameters.
+For a first use, follow the [DVD calibration walkthrough for Verbatim AZO DVD-R](docs/CALIBRATION_TUTORIAL.en.md) to see the photos, measurement points, and results from all three stages. See the [assisted calibration guide](docs/CALIBRATION.en.md) for the complete workflow and parameters.
 
 ### Burning
 
@@ -94,7 +100,7 @@ See the [assisted calibration guide](docs/CALIBRATION.md) for the workflow and p
 
 ## System and Hardware Requirements
 
-- The desktop app requires Windows 10 2004 (2004/20H1, 19041) or later, or Windows 11.
+- The x64 desktop app requires Windows 10 2004 (2004/20H1, 19041) or later, or Windows 11. The ARM64 app requires Windows 11. Native ARM64 CI covers software self-tests and GUI snapshots; physical disc burning on ARM64 remains unverified.
 - Building: .NET 10 SDK (`global.json` pins 10.0.x). A non-self-contained GUI built from source requires the .NET 10 Windows Desktop Runtime. The Release EXE includes the runtime, so a separate .NET installation is unnecessary.
 - Live burning requires a CD / DVD / BD recorder recognized by Windows and blank media. BD-R requires a blank single-layer disc that supports sequential writing.
 
@@ -175,7 +181,8 @@ docs/                        Architecture, engine, preset, release, and other do
 | [CD_AUDIO_COMPATIBILITY.md](docs/CD_AUDIO_COMPATIBILITY.md) | CD audio track formats, byte order, and ghosting troubleshooting |
 | [ADDING_BLURAY.md](docs/ADDING_BLURAY.md) | Blu-ray module physical model, generation/burning pipeline, and extension points |
 | [DISC_PRESETS.md](docs/DISC_PRESETS.md) | Layered JSON format and merging rules for editable disc presets |
-| [CALIBRATION.md](docs/CALIBRATION.md) | Photo rectification (marking the disc’s outermost physical edge and center-hole edge), curve calibration, and DVD cubic track-pitch fitting |
+| [CALIBRATION.en.md](docs/CALIBRATION.en.md) | Photo rectification (marking the disc’s outermost physical edge and center-hole edge), curve calibration, and DVD cubic track-pitch fitting |
+| [CALIBRATION_TUTORIAL.en.md](docs/CALIBRATION_TUTORIAL.en.md) | Verbatim AZO DVD-R walkthrough with actual records, measurement points, and results after fine calibration |
 | [PHYSICAL_MODEL_AUDIT.md](docs/PHYSICAL_MODEL_AUDIT.md) | Review of the CD / DVD generation physical models |
 | [VALIDATION.md](docs/VALIDATION.md) | Local validation records for builds, regressions, and physical disc tests |
 | [RELEASING.md](docs/RELEASING.md) | GitHub Releases, MSIX packaging, signing tests, and Store submission procedures |
@@ -204,7 +211,7 @@ The common CD encoding components also reference [ECMA-130, 2nd edition (CD-ROM,
 
 ## Privacy and Security
 
-- Disc Image Studio does not access the network, upload files, or collect telemetry. See the [privacy policy](PRIVACY.md).
+- Except when the user manually checks for updates on the About page, Disc Image Studio does not access the network, upload files, or collect telemetry. See the [privacy policy](PRIVACY.md).
 - Do not disclose security issues in public issues. Follow the [security policy](SECURITY.md) and use GitHub’s private reporting feature.
 
 ## Contributing

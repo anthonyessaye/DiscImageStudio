@@ -1,4 +1,5 @@
 using DiscImageStudio.ImageIO;
+using DiscImageStudio.Core;
 using System.Text.Json;
 using DvdImageSolver.Encoding;
 
@@ -24,7 +25,8 @@ public sealed record IsoReadbackOptions(
     int SamplesPerSector,
     double PitchLinear = 0,
     double PitchQuadratic = 0,
-    double PitchCubic = 0);
+    double PitchCubic = 0,
+    double? PreviewOuterRadiusMm = null);
 
 public sealed record IsoReadbackSummary(
     string SourceIso,
@@ -67,6 +69,11 @@ public static class IsoReadbackRenderer
         cancellationToken.ThrowIfCancellationRequested();
         Validate(options);
         string isoFullPath = Path.GetFullPath(isoPath);
+        string? readCompatibilityMode = ReadCompatibilityMode(isoFullPath);
+        bool readCompatibility = readCompatibilityMode is not null;
+        bool usesWriteSafe = DvdReadCompatibilityModes.IsWriteSafe(readCompatibilityMode);
+        bool usesLegacyBridgeByte = readCompatibilityMode is
+            DvdReadCompatibilityModes.LegacyBridge or DvdReadCompatibilityModes.Periodic9B16;
         long isoSectors = new FileInfo(isoFullPath).Length / DvdEccBlockEncoder.PayloadBytesPerSector;
         if ((ulong)options.StartLba + options.FillSectors > (ulong)isoSectors)
         {
@@ -129,7 +136,9 @@ public static class IsoReadbackRenderer
                 iso.ReadExactly(block);
                 for (int sector = 0; sector < DvdEccBlockEncoder.SectorCount; sector++)
                 {
-                    uint psn = blockStartLba + options.PsnOffset + (uint)sector;
+                    uint lba = blockStartLba + (uint)sector;
+                    uint psn = lba + options.PsnOffset;
+                    bool strongBlack = usesWriteSafe && DvdReadCompatibilityGuard.UsesStrongBlack(readCompatibilityMode, lba);
                     ReadOnlySpan<byte> mask = DvdDataFrameBuilder.PayloadScramblerMask(psn);
                     ReadOnlySpan<byte> payload = block.AsSpan(
                         sector * DvdEccBlockEncoder.PayloadBytesPerSector,
@@ -143,7 +152,13 @@ public static class IsoReadbackRenderer
                         }
 
                         byte scrambled = (byte)(payload[byteIndex] ^ mask[byteIndex]);
-                        if (!DvdGrayscalePalette.TryGetLuminance(scrambled, out byte level))
+                        // A matching sidecar identifies which inserts represent an intended tone.
+                        byte level;
+                        if (usesLegacyBridgeByte && scrambled == 0x9B)
+                            level = 255;
+                        else if (!DvdGrayscalePalette.TryGetLuminance(scrambled, out level)
+                            && !(usesWriteSafe && DvdReadCompatibilityGuard.TryGetWriteSafeLuminance(
+                                scrambled, byteIndex, strongBlack, out level)))
                         {
                             continue;
                         }
@@ -161,7 +176,7 @@ public static class IsoReadbackRenderer
                         double arcLengthMm = globalBit * bitLengthMm;
                         (double radiusMm, double trackAngle) = spiral.AtArcLengthFast(arcLengthMm);
                         double polarAngle = direction * trackAngle;
-                        double pixelRadius = centre * radiusMm / options.OuterRadiusMm;
+                        double pixelRadius = centre * radiusMm / (options.PreviewOuterRadiusMm ?? options.OuterRadiusMm);
                         int pixelX = (int)Math.Round(centre + (pixelRadius * Math.Cos(polarAngle)));
                         int pixelY = (int)Math.Round(centre - (pixelRadius * Math.Sin(polarAngle)));
                         if ((uint)pixelX >= (uint)size || (uint)pixelY >= (uint)size)
@@ -213,7 +228,7 @@ public static class IsoReadbackRenderer
             samplesPerSector,
             totalSamples,
             classifiedSamples,
-            "payload-scramble-classify-splat",
+            readCompatibility ? $"payload-scramble-classify-splat-{readCompatibilityMode}" : "payload-scramble-classify-splat",
             options.PitchLinear,
             options.PitchQuadratic,
             options.PitchCubic);
@@ -240,6 +255,28 @@ public static class IsoReadbackRenderer
             return (GetUInt(root, "startLba"), GetUInt(root, "fillSectors"), GetUInt(root, "totalSectors"));
         }
         catch (JsonException) { return (0, 0, 0); }
+    }
+
+    /// <summary>Only a known, explicitly recorded protection version changes preview classification.</summary>
+    public static bool ReadCompatibilityEnabled(string isoPath)
+        => ReadCompatibilityMode(isoPath) is not null;
+
+    /// <summary>Returns the recorded protection version, or null for absent or unknown modes.</summary>
+    public static string? ReadCompatibilityMode(string isoPath)
+    {
+        string sidecarPath = isoPath + ".json";
+        if (!File.Exists(sidecarPath)) return null;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(sidecarPath));
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("readCompatibility", out JsonElement mode)
+                && mode.ValueKind == JsonValueKind.String
+                && DvdReadCompatibilityModes.IsSupported(mode.GetString())
+                ? mode.GetString() : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static uint GetUInt(JsonElement element, string name)

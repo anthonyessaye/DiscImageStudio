@@ -20,20 +20,22 @@ namespace DiscImageStudio.ViewModels;
 /// second copy.</summary>
 public partial class ToneViewModel : ObservableObject
 {
-    private const int TonePreviewSize = 420;
-    private const int TonePreviewBluRaySize = 512;
+    private const int TonePreviewSize = 512;
     private const int TonePreviewSamplesPerSector = 32;
     private const int TonePreviewDvdSamplesPerSector = 8;
 
     private readonly ShellViewModel _shell;
     private readonly DiscParametersState _state;
     private readonly DesignViewModel _design;
+    private readonly SemaphoreSlim _tonePreviewGate = new(1, 1);
+    private readonly InFlightTaskTracker _inFlightPreviews = new();
 
     private CancellationTokenSource? _tonePreviewCancellation;
     private int _tonePreviewRevision;
     private string? _compositePath;
     private string? _lastTonePreviewPath;
     private bool _tonePreviewReady;
+    private bool _windowClosed;
 
     // A language switch must re-word the status on screen, not replace a running render or a
     // failure with the idle hint, so the current phase is kept next to the ready flag.
@@ -71,6 +73,9 @@ public partial class ToneViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _hasTonePreview;
+
+    [ObservableProperty]
+    private bool _hasFileRegionOverlay;
 
     [ObservableProperty]
     private string _tonePreviewStatus = L.T("导入图片后自动生成预览。");
@@ -146,12 +151,18 @@ public partial class ToneViewModel : ObservableObject
             or nameof(DiscParametersState.BdInvertMapping)
             or nameof(DiscParametersState.BdInnerRadius)
             or nameof(DiscParametersState.BdOuterRadius)
+            or nameof(DiscParametersState.BdUsableSectors)
             or nameof(DiscParametersState.BdPitchLinear)
             or nameof(DiscParametersState.BdPitchQuadratic)
             or nameof(DiscParametersState.BdPitchCubic)
             or nameof(DiscParametersState.BdTotalSectors)
+            or nameof(DiscParametersState.BdDataDirectory)
+            or nameof(DiscParametersState.BdVolumeLabel)
+            or nameof(DiscParametersState.BdFilesAtOuterRing)
+            or nameof(DiscParametersState.BdOuterRingBleed)
             or nameof(DiscParametersState.CdInnerRadius)
             or nameof(DiscParametersState.CdOuterRadius)
+            or nameof(DiscParametersState.CdUsableSectors)
             or nameof(DiscParametersState.CdPitchLinear)
             or nameof(DiscParametersState.CdPitchQuadratic)
             or nameof(DiscParametersState.CdPitchCubic)
@@ -159,12 +170,18 @@ public partial class ToneViewModel : ObservableObject
             or nameof(DiscParametersState.CdDataDirectory)
             or nameof(DiscParametersState.CdVolumeLabel)
             or nameof(DiscParametersState.CdFilesAtOuterRing)
+            or nameof(DiscParametersState.CdOuterRingBleed)
             or nameof(DiscParametersState.DvdInnerRadius)
             or nameof(DiscParametersState.DvdOuterRadius)
+            or nameof(DiscParametersState.DvdUsableSectors)
             or nameof(DiscParametersState.DvdTotalSectors)
             or nameof(DiscParametersState.DvdPitchLinear)
             or nameof(DiscParametersState.DvdPitchQuadratic)
-            or nameof(DiscParametersState.DvdPitchCubic))
+            or nameof(DiscParametersState.DvdPitchCubic)
+            or nameof(DiscParametersState.DvdDataDirectory)
+            or nameof(DiscParametersState.DvdVolumeLabel)
+            or nameof(DiscParametersState.DvdFilesAtOuterRing)
+            or nameof(DiscParametersState.DvdOuterRingBleed))
         {
             ScheduleTonePreview();
         }
@@ -202,40 +219,49 @@ public partial class ToneViewModel : ObservableObject
 
     private void ScheduleTonePreview()
     {
-        if (!_shell.IsProjectOpen
+        if (_windowClosed
+            || !_shell.IsProjectOpen
             || _shell.CurrentWorkspace != Workspace.Design
             || _compositePath is null)
         {
             return;
         }
 
-        _tonePreviewCancellation?.Cancel();
-        _tonePreviewCancellation?.Dispose();
-        CancellationTokenSource cancellation = new();
-        _tonePreviewCancellation = cancellation;
-        int revision = ++_tonePreviewRevision;
-        BeginTonePreview();
-        _ = RenderTonePreviewAsync(revision, cancellation.Token);
+        StartTonePreview();
     }
 
     private void RefreshTonePreviewNow()
     {
-        if (_compositePath is null)
+        if (_windowClosed || _compositePath is null)
         {
             return;
         }
 
+        StartTonePreview();
+    }
+
+    private void StartTonePreview()
+    {
         _tonePreviewCancellation?.Cancel();
         _tonePreviewCancellation?.Dispose();
         CancellationTokenSource cancellation = new();
         _tonePreviewCancellation = cancellation;
         int revision = ++_tonePreviewRevision;
         BeginTonePreview();
-        _ = RenderTonePreviewAsync(revision, cancellation.Token);
+        _ = _inFlightPreviews.Track(RenderTonePreviewAsync(revision, cancellation.Token));
     }
+
+    internal void OnWindowClosed()
+    {
+        _windowClosed = true;
+        ClearTonePreview();
+    }
+
+    internal Task WaitForPendingRendersAsync() => _inFlightPreviews.WaitForAllAsync();
 
     private void BeginTonePreview()
     {
+        _tonePreviewReady = false;
         _tonePreviewRendering = true;
         _tonePreviewError = null;
         TonePreviewStatus = ComposeTonePreviewStatus();
@@ -251,55 +277,101 @@ public partial class ToneViewModel : ObservableObject
 
         string? outputPath = null;
         bool keepOutput = false;
+        bool enteredGate = false;
         try
         {
             outputPath = TempFiles.GetCacheFilePath($"design-tone-{revision}.png");
             await Task.Delay(180, cancellationToken);
+            // Layout planners scan synchronously. Let a cancelled scan finish before
+            // starting the latest request instead of accumulating background workers.
+            await _tonePreviewGate.WaitAsync(cancellationToken);
+            enteredGate = true;
+            cancellationToken.ThrowIfCancellationRequested();
 
             int samplesPerSector;
+            bool hasFileRegionOverlay;
             if (IsBluRay)
             {
                 BluRayDiscParameters parameters = ReadBluRayPreviewParameters();
                 bool invert = _state.BdInvertMapping;
                 ToneProfile tone = _state.BluRayTone;
+                string dataDirectory = _state.BdDataDirectory.Trim();
+                string volumeLabel = _state.ResolveVolumeLabel(OpticalDiscFamily.BluRay);
+                bool filesAtOuterRing = dataDirectory.Length > 0 && _state.BdFilesAtOuterRing;
+                hasFileRegionOverlay = dataDirectory.Length > 0;
                 samplesPerSector = 0;
                 await StaWorker.RunAsync(() =>
                 {
-                    BluRayPreviewRenderer.RenderProjection(
+                    cancellationToken.ThrowIfCancellationRequested();
+                    BluRayIsoPlan plan = BluRayIsoGenerator.PrepareDrawing(parameters,
+                        dataDirectory.Length == 0 ? null : dataDirectory,
+                        volumeLabel,
+                        filesAtOuterRing: filesAtOuterRing);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    BluRayPreviewRenderer.RenderCalibration(
                         sourcePath,
                         outputPath,
                         parameters,
-                        TonePreviewBluRaySize,
+                        parameters,
+                        plan.DrawingStartSector,
+                        plan.DrawingEndSectorExclusive,
+                        TonePreviewSize,
                         invert,
-                        tone,
-                        cancellationToken);
+                        cancellationToken,
+                        tone);
+                    if (plan.HasFileSystem)
+                        FileRegionPreviewOverlay.ApplyBluRay(outputPath, parameters,
+                            plan.DrawingStartSector, plan.DrawingEndSectorExclusive, cancellationToken);
                     return 0;
                 });
             }
             else if (IsDvd)
             {
                 DvdStreamingOptions options = ReadDvdPreviewOptions();
+                string dataDirectory = _state.DvdDataDirectory.Trim();
+                string volumeLabel = dataDirectory.Length > 0
+                    ? _state.ResolveVolumeLabel(OpticalDiscFamily.Dvd)
+                    : string.Empty;
+                bool filesAtOuterRing = _state.DvdFilesAtOuterRing;
+                hasFileRegionOverlay = dataDirectory.Length > 0;
                 samplesPerSector = TonePreviewDvdSamplesPerSector;
                 await StaWorker.RunAsync(() =>
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    DvdHybridStreamingPlan? plan = dataDirectory.Length > 0
+                        ? DvdStreamingGenerator.PrepareHybrid(dataDirectory, options,
+                            volumeLabel, filesAtOuterRing)
+                        : null;
+                    cancellationToken.ThrowIfCancellationRequested();
                     DvdTonePreview.Render(
                         sourcePath,
                         outputPath,
                         options,
                         TonePreviewSize,
                         samplesPerSector,
-                        cancellationToken);
+                        cancellationToken,
+                        drawingStartLba: plan?.DrawingStartLba ?? 0,
+                        drawingEndLbaExclusive: plan?.DrawingEndLbaExclusive);
+                    if (plan is not null)
+                        FileRegionPreviewOverlay.ApplyDvd(outputPath, options,
+                            plan.DrawingStartLba, plan.DrawingEndLbaExclusive, cancellationToken);
                     return 0;
                 });
             }
             else
             {
                 CdDiscParameters parameters = ReadCdPreviewParameters();
+                // Fit the output to the recording radius without changing the source
+                // image's physical scale used by the CD generator.
+                CdDiscParameters display = parameters with { ImageOuterRadiusMm = parameters.OutputOuterRadiusMm };
                 ToneProfile tone = _state.Tone;
                 samplesPerSector = TonePreviewSamplesPerSector;
                 string dataDirectory = _state.CdDataDirectory.Trim();
-                string volumeLabel = _state.CdVolumeLabel.Trim();
+                string volumeLabel = dataDirectory.Length > 0
+                    ? _state.ResolveVolumeLabel(OpticalDiscFamily.CompactDisc)
+                    : string.Empty;
                 bool filesAtOuterRing = _state.CdFilesAtOuterRing;
+                hasFileRegionOverlay = dataDirectory.Length > 0;
                 await StaWorker.RunAsync(() =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -309,14 +381,14 @@ public partial class ToneViewModel : ObservableObject
                     cancellationToken.ThrowIfCancellationRequested();
                     if (plan is not null)
                     {
-                        CdDataImageGenerator.PreviewWarp(sourcePath, outputPath, parameters, parameters,
+                        CdDataImageGenerator.PreviewWarp(sourcePath, outputPath, parameters, display,
                             TonePreviewSize, samplesPerSector, tone, plan, cancellationToken);
-                        FileRegionPreviewOverlay.ApplyCd(outputPath, parameters,
+                        FileRegionPreviewOverlay.ApplyCd(outputPath, display,
                             plan.DrawingStartLba, plan.DrawingEndLbaExclusive, cancellationToken);
                     }
                     else
                     {
-                        CdTrackGenerator.PreviewWarp(sourcePath, outputPath, parameters, parameters,
+                        CdTrackGenerator.PreviewWarp(sourcePath, outputPath, parameters, display,
                             TonePreviewSize, samplesPerSector, tone, cancellationToken);
                     }
                     return 0;
@@ -324,7 +396,7 @@ public partial class ToneViewModel : ObservableObject
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (revision != _tonePreviewRevision)
+            if (_windowClosed || revision != _tonePreviewRevision)
             {
                 return;
             }
@@ -348,6 +420,7 @@ public partial class ToneViewModel : ObservableObject
             keepOutput = true;
             TonePreviewImage = bitmap;
             HasTonePreview = true;
+            HasFileRegionOverlay = hasFileRegionOverlay;
             _tonePreviewRendering = false;
             _tonePreviewError = null;
             _tonePreviewReady = true;
@@ -360,19 +433,33 @@ public partial class ToneViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            if (revision == _tonePreviewRevision)
+            if (!_windowClosed && revision == _tonePreviewRevision)
             {
                 _tonePreviewRendering = false;
                 _tonePreviewError = exception.Message;
+                TonePreviewImage = null;
+                HasTonePreview = false;
+                HasFileRegionOverlay = false;
+                _tonePreviewReady = false;
+                TempFiles.TryDeleteTemporaryFile(_lastTonePreviewPath);
+                _lastTonePreviewPath = null;
                 TonePreviewStatus = ComposeTonePreviewStatus();
                 _shell.AppendLog(JobDiagnostics.FormatLog($"影调预览：{sourcePath}", exception));
             }
         }
         finally
         {
-            if (!keepOutput)
+            try
             {
-                TempFiles.TryDeleteTemporaryFile(outputPath);
+                if (!keepOutput)
+                {
+                    TempFiles.TryDeleteTemporaryFile(outputPath);
+                }
+            }
+            finally
+            {
+                if (enteredGate)
+                    _tonePreviewGate.Release();
             }
         }
     }
@@ -389,6 +476,7 @@ public partial class ToneViewModel : ObservableObject
         _tonePreviewRevision++;
         TonePreviewImage = null;
         HasTonePreview = false;
+        HasFileRegionOverlay = false;
         _tonePreviewReady = false;
         _tonePreviewRendering = false;
         _tonePreviewError = null;
@@ -420,7 +508,8 @@ public partial class ToneViewModel : ObservableObject
             ParameterParser.ParsePositiveDouble(_state.BdOuterRadius, L.T("蓝光外半径")),
             PitchLinear: ParameterParser.ParseDouble(_state.BdPitchLinear, L.T("相对一次项")),
             PitchQuadratic: ParameterParser.ParseDouble(_state.BdPitchQuadratic, L.T("相对二次项")),
-            PitchCubic: ParameterParser.ParseDouble(_state.BdPitchCubic, L.T("相对三次项")));
+            PitchCubic: ParameterParser.ParseDouble(_state.BdPitchCubic, L.T("相对三次项")),
+            UsableSectors: checked((uint)_state.GetUsableSectors(OpticalDiscFamily.BluRay)));
         parameters.Validate();
         return parameters;
     }
@@ -433,7 +522,8 @@ public partial class ToneViewModel : ObservableObject
             ParameterParser.ParsePositiveLong(_state.CdSectors, L.T("扇区数")),
             PitchLinear: ParameterParser.ParseDouble(_state.CdPitchLinear, L.T("相对一次项")),
             PitchQuadratic: ParameterParser.ParseDouble(_state.CdPitchQuadratic, L.T("相对二次项")),
-            PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")));
+            PitchCubic: ParameterParser.ParseDouble(_state.CdPitchCubic, L.T("相对三次项")),
+            UsableSectors: _state.GetUsableSectors(OpticalDiscFamily.CompactDisc));
         parameters.Validate();
         return parameters;
     }
@@ -453,6 +543,7 @@ public partial class ToneViewModel : ObservableObject
             PitchLinear: ParameterParser.ParseDouble(_state.DvdPitchLinear, L.T("DVD 轨距一次项")),
             PitchQuadratic: ParameterParser.ParseDouble(_state.DvdPitchQuadratic, L.T("DVD 轨距二次项")),
             PitchCubic: ParameterParser.ParseDouble(_state.DvdPitchCubic, L.T("DVD 轨距三次项")),
+            UsableSectors: checked((uint)_state.GetUsableSectors(OpticalDiscFamily.Dvd)),
             Tone: _state.DvdTone);
         options.Validate();
         return options;

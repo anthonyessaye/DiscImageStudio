@@ -10,6 +10,128 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
+if (args is ["--test-toast"])
+{
+    ToastHostTests.Run();
+    ToastStackTests.Run();
+    return;
+}
+
+if (args is ["--render-toast", string renderOutput])
+{
+    ToastRenderProbe.Run(renderOutput);
+    return;
+}
+
+if (args is ["--test-ux"])
+{
+    ToastHostTests.Run();
+    ToastStackTests.Run();
+    KeyboardReachabilityTests.Run();
+    FocusRingTests.Run();
+    return;
+}
+
+if (args is ["--test-image-drop"])
+{
+    ImageDropTests.Run();
+    LayerPanelTests.Run();
+    SvgImportTests.Run();
+    return;
+}
+
+if (args is ["--test-parameter-persistence"])
+{
+    PresetApplicationTests.Run();
+    ProjectDialogPresetTests.Run();
+    CalibrationConfirmedFitTests.Run();
+    AppCubicMediaTests.Run();
+    UsableSectorPersistenceTests.Run();
+    CalibrationStandaloneTests.Run();
+    CalibrationPhotoViewModelTests.Run();
+    CalibrationThreeStageTests.Run();
+    CalibrationBoundaryWorkflowTests.Run();
+    CalibrationFitLocalizationTests.Run();
+    PopupLocalizationTests.Run();
+    RelocalizationTests.Run();
+    return;
+}
+
+if (args is ["--test-dvd-read-compatibility"])
+{
+    DvdReadCompatibilityGuardTests.Run();
+    DvdReadCompatibilityIntegrationTests.Run();
+    DvdReadCompatibilityUiTests.Run();
+    return;
+}
+
+if (args is ["--test-capacity-ui"])
+{
+    DvdReadCompatibilityUiTests.Run();
+    TonePreviewTests.Run();
+    AppCubicMediaTests.Run();
+    CalibrationBurnSourceTests.Run();
+    BurnJobDockTests.Run();
+    ImageJobWorkflowTests.Run();
+    ViewModelFailureDiagnosticsTests.Run();
+    LocalizationTests.Run();
+    RelocalizationTests.Run();
+    BurnWriteSpeedSelectionTests.Run();
+    return;
+}
+
+if (args is ["--test-usable-sectors"])
+{
+    UsableSectorGenerationTests.Run();
+    BluRayCubicPreviewTests.RunUsableCapacity();
+    UsableSectorPersistenceTests.Run();
+    StreamBurnCapacityTests.Run();
+    MediaSectorCountTests.Run();
+    CalibrationMediaReadTests.Run();
+    return;
+}
+
+if (args is ["--test-bdre"])
+{
+    BluRayModuleTests.TestPhysicalLayout();
+    BluRayRewritableMmcTests.Run();
+    BluRayRewritableBurnTests.Run();
+    BluRaySequentialBurnTests.Run();
+    OpticalDriveProbeTests.Run();
+    StreamBurnCapacityTests.Run();
+    return;
+}
+
+if (args is ["--test-data-region"])
+{
+    DesignDataRegionTests.Run();
+    return;
+}
+
+if (args is ["--test-hybrid-parity"])
+{
+    HybridDrawingParityTests.Run();
+    return;
+}
+
+if (args is ["--test-outer-ring-bleed"])
+{
+    OuterRingBleedTests.Run();
+    return;
+}
+
+if (args is ["--test-design-composite-race"])
+{
+    DesignCompositeConcurrencyTests.Run();
+    return;
+}
+
+if (args is ["--test-calibration-boundary"])
+{
+    CalibrationBoundaryFitterTests.Run();
+    return;
+}
+
 if (args is ["--benchmark-cd-pitch"])
 {
     CdCubicPitchTests.Benchmark();
@@ -28,6 +150,11 @@ if (args is ["--benchmark-bd-pitch"])
 if (args is ["--benchmark-dvd-sampling"])
 {
     DvdSampleReuseBenchmark.Run();
+    return;
+}
+if (args is ["--benchmark-dvd-read-compatibility"])
+{
+    DvdSampleReuseBenchmark.Run(readCompatibility: true);
     return;
 }
 
@@ -81,33 +208,53 @@ GeneratedContentProgressTests.Run();
 OpticalWriteProgressTests.Run();
 OpticalBurnDiagnosticsTests.Run();
 CdBurnPhaseDiagnosticsTests.Run();
+DeviceDiagnosticsTests.Run();
+CdDaoDetailedDiagnosticsTests.Run();
+DvdDetailedDiagnosticsTests.Run();
+BluRayDetailedDiagnosticsTests.Run();
+CdProgressTelemetryTests.Run();
+BurnStreamDiagnosticsTests.Run();
 BurnProgressDisplayTests.Run();
 OpticalBurnOperationGateTests.Run();
 MediaSectorCountTests.Run();
+OpticalDriveProbeTests.Run();
 BluRaySequentialBurnTests.Run();
+BluRayRewritableMmcTests.Run();
+BluRayRewritableBurnTests.Run();
 BluRayFlushDiagnosticsTests.Run();
 BluRaySequentialWriterTests.Run();
 BluRaySessionCleanupTests.Run();
 RunStreamingGenerationTests();
+UsableSectorGenerationTests.Run();
+UsableSectorPersistenceTests.Run();
+StreamBurnCapacityTests.Run();
 TestDiscPresets();
 TestDiscPresetJson();
 UserPresetDeleteTests.Run();
 ProjectDialogPresetTests.Run();
+PresetApplicationTests.Run();
+CalibrationConfirmedFitTests.Run();
 ProjectStoreTests.Run();
 ProjectSessionTests.Run();
 FilePlacementProjectTests.Run();
+OuterRingBleedTests.Run();
 FilePlacementPreviewTests.Run();
 DesignComposerTests.Run();
 CdAudioCompatibilityTests.Run();
 CdParallelAudioTests.Run();
 CdDataImageTests.Run();
+VolumeLabelTests.Run();
 CdParallelDataTests.Run();
 CdDataBurnTests.Run();
+DvdRewritableOverwriteTests.Run();
 CdDataDaoWorkflowTests.Run();
 CdMode1SectorTests.Run();
+CdDataSubchannelPatchTests.Run();
 CdDataRawImageTests.Run();
+CdDataSubchannelModeTests.Run();
 CdRawImageByteOrderTests.Run();
 CdBinaryTests.Run();
+CdPreviewMaskTests.Run();
 CdSimdSamplingTests.Run();
 CdCubicPitchTests.Run();
 FourLevelPreviewTests.Run();
@@ -116,10 +263,15 @@ ThreeLevelDitherTests.Run();
 BinaryDitherTests.Run();
 GammaDitherTests.Run();
 DvdScrambledPatternTests.Run();
+DvdReadCompatibilityGuardTests.Run();
+DvdReadCompatibilityIntegrationTests.Run();
+DvdReadCompatibilityUiTests.Run();
 ToneTests.Run();
+TonePreviewTests.Run();
 SaveTrailTests.Run();
 DvdCubicPipelineTests.Run();
 DvdFilePlacementTests.Run();
+HybridDrawingParityTests.Run();
 DvdSimdSamplingTests.Run();
 DvdStableRegionTests.Run();
 DvdSampleReuseTests.Run();
@@ -128,7 +280,10 @@ AppCubicMediaTests.Run();
 CalibrationEncoderTests.Run();
 CalibrationCoreTests.Run();
 CalibrationHalfDiscArtworkTests.Run();
-CalibrationBoundaryFitterTests.Run();
+if (args is not ["--skip-calibration-boundary"])
+{
+    CalibrationBoundaryFitterTests.Run();
+}
 CalibrationRingFitterTests.Run();
 CalibrationClockArtworkTests.Run();
 CalibrationWideBandArtworkTests.Run();
@@ -146,7 +301,13 @@ CalibrationShapeSeedTests.Run();
 CalibrationPhotoTests.Run();
 CalibrationPhotoCanvasTests.Run();
 DesignCanvasZoomTests.Run();
+ToastHostTests.Run();
+ToastStackTests.Run();
+KeyboardReachabilityTests.Run();
+FocusRingTests.Run();
 LayerPanelTests.Run();
+ImageDropTests.Run();
+SvgImportTests.Run();
 CalibrationBurnWorkflowTests.Run();
 CalibrationBurnSourceTests.Run();
 BurnJobDockTests.Run();
@@ -155,6 +316,7 @@ DiscImageGenerationApiTests.Run();
 DvdTypedOperationTests.Run();
 JobDiagnosticsTests.Run();
 ViewModelFailureDiagnosticsTests.Run();
+DesignCompositeConcurrencyTests.Run();
 CalibrationOutputPublisherTests.Run();
 CalibrationPhotoViewModelTests.Run();
 CalibrationThreeStageTests.Run();
@@ -162,9 +324,12 @@ CalibrationBoundaryWorkflowTests.Run();
 CalibrationFitLocalizationTests.Run();
 PopupLocalizationTests.Run();
 AppSettingsTests.Run();
+FilesystemMetadataBudgetTests.Run();
+DesignDataRegionTests.Run();
 LocalizationTests.Run();
 ThemePaletteTests.Run();
 TempFilesCacheTests.Run();
+UpdateTests.Run();
 RelocalizationTests.Run();
 CalibrationReturnButtonTests.Run();
 BurnWriteSpeedSelectionTests.Run();
@@ -224,9 +389,9 @@ static void RunStreamingGenerationTests()
 static void TestDiscPresets()
 {
     DiscPresetJsonDocument builtIn = DiscPresetJsonStore.LoadBuiltIn();
-    Equal(4, builtIn.CdPresets.Count, "built-in CD preset count");
-    Equal(8, builtIn.DvdPresets.Count, "built-in DVD preset count");
-    Equal(5, builtIn.BluRayPresets!.Count, "built-in Blu-ray preset count");
+    Equal(5, builtIn.CdPresets.Count, "built-in CD preset count");
+    Equal(11, builtIn.DvdPresets.Count, "built-in DVD preset count");
+    Equal(6, builtIn.BluRayPresets!.Count, "built-in Blu-ray preset count");
     Equal("zh-CN", builtIn.FallbackLanguage!, "built-in preset fallback language");
     True(
         builtIn.CdPresets.All(value =>
@@ -303,6 +468,19 @@ static void TestDiscPresets()
     Equal(359_848L, verbatim.Sectors, "Verbatim AZO 43438 preset sectors");
     Equal(24.837775, verbatim.InnerRadiusMm, "Verbatim AZO 43438 inner radius");
     Equal(58.020875, verbatim.OuterRadiusMm, "Verbatim AZO 43438 outer radius");
+    CdDiscPresetDefinition verbatimCdRw = builtIn.CdPresets.Single(
+        value => value.Id == "verbatim-cd-rw-43480");
+    Equal(359_849L, verbatimCdRw.Sectors, "Verbatim CD-RW 43480 total sectors");
+    Equal(359_847L, verbatimCdRw.UsableSectors!.Value, "Verbatim CD-RW 43480 usable sectors");
+    Equal(24.848239635686063, verbatimCdRw.InnerRadiusMm, "Verbatim CD-RW 43480 inner radius");
+    Equal(58.04108441549514, verbatimCdRw.OuterRadiusMm, "Verbatim CD-RW 43480 outer radius");
+    Equal(1_200.0, verbatimCdRw.LinearVelocityMmPerSecond, "Verbatim CD-RW 43480 scanning speed");
+    Equal(-6.950098231109995E-06, verbatimCdRw.PitchLinear, "Verbatim CD-RW 43480 linear pitch");
+    Equal(-1.7729155165195826E-05, verbatimCdRw.PitchQuadratic, "Verbatim CD-RW 43480 quadratic pitch");
+    Equal(1.630320478970918E-05, verbatimCdRw.PitchCubic, "Verbatim CD-RW 43480 cubic pitch");
+    True(verbatimCdRw.Description.Contains("97m34s23f", StringComparison.Ordinal)
+        && verbatimCdRw.Description.Contains("31CA0203", StringComparison.Ordinal),
+        "Verbatim CD-RW 43480 preserves the measured disc's ATIP and ring code");
     DvdDiscPresetDefinition dvd120 = builtIn.DvdPresets.Single(
         value => value.Id == "dvd-5-120mm");
     True(
@@ -324,6 +502,19 @@ static void TestDiscPresets()
     Equal(23.991460627731737, verbatimDvd43523.InnerRadiusMm, "Verbatim DVD-R AZO 43523 inner radius");
     Equal(57.964893657925366, verbatimDvd43523.OuterRadiusMm, "Verbatim DVD-R AZO 43523 outer radius");
     True(verbatimDvd43523.Contributor == "H4CNPE", "Verbatim DVD-R AZO 43523 contributor is recorded");
+    DvdDiscPresetDefinition verbatimDvdRw = builtIn.DvdPresets.Single(
+        value => value.Id == "verbatim-dvd-rw-43284-43285");
+    Equal(2_297_888U, verbatimDvdRw.TotalSectors, "Verbatim DVD-RW 43284/43285 sectors");
+    Equal(2_297_888U, verbatimDvdRw.UsableSectors!.Value, "Verbatim DVD-RW 43284/43285 usable sectors");
+    Equal(23.987195309256087, verbatimDvdRw.InnerRadiusMm, "Verbatim DVD-RW 43284/43285 inner radius");
+    Equal(57.96147511900821, verbatimDvdRw.OuterRadiusMm, "Verbatim DVD-RW 43284/43285 outer radius");
+    Equal(133.3, verbatimDvdRw.ChannelBitLengthNm, "Verbatim DVD-RW 43284/43285 channel bit length");
+    Equal(-6.895292187853084E-05, verbatimDvdRw.PitchLinear, "Verbatim DVD-RW 43284/43285 linear pitch");
+    Equal(0.00011961924687769748, verbatimDvdRw.PitchQuadratic, "Verbatim DVD-RW 43284/43285 quadratic pitch");
+    Equal(-7.110501507157955E-05, verbatimDvdRw.PitchCubic, "Verbatim DVD-RW 43284/43285 cubic pitch");
+    True(verbatimDvdRw.Description.Contains("MCC 01RW4X", StringComparison.Ordinal)
+        && verbatimDvdRw.Description.Contains("CD2260-DVRW-E47B2", StringComparison.Ordinal),
+        "Verbatim DVD-RW 43284/43285 preserves the measured disc's MID and ring code");
     DvdDiscPresetDefinition verbatimDvd43498 = builtIn.DvdPresets.Single(
         value => value.Id == "verbatim-dvd-plus-r-azo-43498");
     Equal(2_295_104U, verbatimDvd43498.TotalSectors, "Verbatim DVD+R AZO 43498 sectors");
@@ -369,6 +560,19 @@ static void TestDiscPresets()
     Equal(2_295_104U, fujifilmDvdR.TotalSectors, "Fujifilm DVD-R ProdiscF02 sectors");
     Equal(23.86333, fujifilmDvdR.InnerRadiusMm, "Fujifilm DVD-R ProdiscF02 inner radius");
     Equal(57.931948, fujifilmDvdR.OuterRadiusMm, "Fujifilm DVD-R ProdiscF02 outer radius");
+    DvdDiscPresetDefinition ritekDvdRw = builtIn.DvdPresets.Single(
+        value => value.Id == "ritek-dvd-plus-rw-4x");
+    Equal(2_295_104U, ritekDvdRw.TotalSectors, "Ritek DVD+RW 4x sectors");
+    Equal(2_295_104U, ritekDvdRw.UsableSectors!.Value, "Ritek DVD+RW 4x usable sectors");
+    True(ritekDvdRw.Description.Contains("RITEK-004-48", StringComparison.Ordinal)
+        && ritekDvdRw.Description.Contains("VW47H-01062", StringComparison.Ordinal),
+        "Ritek DVD+RW 4x preserves the contributed MID and ring code");
+    Equal(23.94175055849737, ritekDvdRw.InnerRadiusMm, "Ritek DVD+RW 4x inner radius");
+    Equal(58.14381800018976, ritekDvdRw.OuterRadiusMm, "Ritek DVD+RW 4x outer radius");
+    Equal(2.527588772812498E-05, ritekDvdRw.PitchLinear, "Ritek DVD+RW 4x linear pitch");
+    Equal(-6.043471664833591E-06, ritekDvdRw.PitchQuadratic, "Ritek DVD+RW 4x quadratic pitch");
+    Equal(-8.489947530016172E-08, ritekDvdRw.PitchCubic, "Ritek DVD+RW 4x cubic pitch");
+    True(ritekDvdRw.Contributor == "FanJZSS", "Ritek DVD+RW 4x contributor is recorded");
     BluRayDiscPresetDefinition ritekBd12x = builtIn.BluRayPresets!.Single(
         value => value.Id == "bd-r-ritek-12x");
     Equal("铼德 BD-R 12x（实测）", ritekBd12x.DisplayName, "Ritek BD-R 12x preset name");
@@ -378,7 +582,7 @@ static void TestDiscPresets()
     True(!ritekBd12x.InvertMapping, "Ritek BD-R 12x preserves the recorded normal polarity");
     True(ritekBd12x.Contributor == "DeepAQ", "Ritek BD-R 12x contributor is recorded");
     BluRayDiscPreset cliRitek12x = BluRayDiscPreset.Find(ritekBd12x.Id);
-    Equal(new BluRayDiscParameters(ritekBd12x.TotalSectors, 1, ritekBd12x.InnerRadiusMm, ritekBd12x.OuterRadiusMm),
+    Equal(new BluRayDiscParameters(ritekBd12x.TotalSectors, 1, ritekBd12x.InnerRadiusMm, ritekBd12x.OuterRadiusMm, UsableSectors: ritekBd12x.UsableSectors),
         cliRitek12x.CreateParameters(), "GUI JSON and CLI Ritek BD-R 12x geometry agree exactly");
     Equal(ritekBd12x.InvertMapping, cliRitek12x.InvertMapping, "GUI JSON and CLI Ritek BD-R 12x polarity agree");
     True(cliRitek12x.Contributor == "DeepAQ", "CLI Ritek BD-R 12x keeps the contributor");
@@ -395,7 +599,7 @@ static void TestDiscPresets()
     Equal(57.987960341783236, verbatimBd.OuterRadiusMm, "Verbatim BD-R 64099 saved outer radius");
     True(!verbatimBd.InvertMapping, "Verbatim BD-R 64099 preserves the recorded normal polarity");
     BluRayDiscPreset cliVerbatim = BluRayDiscPreset.Find(verbatimBd.Id);
-    Equal(new BluRayDiscParameters(verbatimBd.TotalSectors, 1, verbatimBd.InnerRadiusMm, verbatimBd.OuterRadiusMm),
+    Equal(new BluRayDiscParameters(verbatimBd.TotalSectors, 1, verbatimBd.InnerRadiusMm, verbatimBd.OuterRadiusMm, UsableSectors: verbatimBd.UsableSectors),
         cliVerbatim.CreateParameters(), "GUI JSON and CLI Verbatim BD-R 64099 geometry agree exactly");
     Equal(verbatimBd.InvertMapping, cliVerbatim.InvertMapping, "GUI JSON and CLI Verbatim polarity agree");
     BluRayDiscPresetDefinition verbatimBd64293 = builtIn.BluRayPresets!.Single(
@@ -407,9 +611,22 @@ static void TestDiscPresets()
     True(!verbatimBd64293.InvertMapping, "Verbatim BD-R 64293 preserves the recorded normal polarity");
     True(verbatimBd64293.Contributor == "bczhc", "Verbatim BD-R 64293 contributor is recorded");
     BluRayDiscPreset cliVerbatim64293 = BluRayDiscPreset.Find(verbatimBd64293.Id);
-    Equal(new BluRayDiscParameters(verbatimBd64293.TotalSectors, 1, verbatimBd64293.InnerRadiusMm, verbatimBd64293.OuterRadiusMm),
+    Equal(new BluRayDiscParameters(verbatimBd64293.TotalSectors, 1, verbatimBd64293.InnerRadiusMm, verbatimBd64293.OuterRadiusMm, UsableSectors: verbatimBd64293.UsableSectors),
         cliVerbatim64293.CreateParameters(), "GUI JSON and CLI Verbatim BD-R 64293 geometry agree exactly");
     Equal(verbatimBd64293.InvertMapping, cliVerbatim64293.InvertMapping, "GUI JSON and CLI Verbatim BD-R 64293 polarity agree");
+
+    BluRayDiscPresetDefinition verbatimBdRe = builtIn.BluRayPresets!.Single(
+        value => value.Id == "bd-re-verbatim-43614");
+    Equal(12_219_392U, verbatimBdRe.TotalSectors, "Verbatim BD-RE 43614 full capacity");
+    True(verbatimBdRe.UsableSectors == verbatimBdRe.TotalSectors, "Verbatim BD-RE 43614 usable capacity");
+    True(verbatimBdRe.Description.Contains("CMCMAG-CN2", StringComparison.Ordinal), "Verbatim BD-RE 43614 MID");
+    True(verbatimBdRe.Description.Contains("CSBE2DV10 S-0525 003", StringComparison.Ordinal), "Verbatim BD-RE 43614 ring code");
+    BluRayDiscPreset cliVerbatimBdRe = BluRayDiscPreset.Find(verbatimBdRe.Id);
+    Equal(new BluRayDiscParameters(verbatimBdRe.TotalSectors, 1, verbatimBdRe.InnerRadiusMm, verbatimBdRe.OuterRadiusMm,
+            PitchLinear: verbatimBdRe.PitchLinear, PitchQuadratic: verbatimBdRe.PitchQuadratic,
+            PitchCubic: verbatimBdRe.PitchCubic, UsableSectors: verbatimBdRe.UsableSectors),
+        cliVerbatimBdRe.CreateParameters(), "GUI and CLI Verbatim BD-RE 43614 geometry and pitch agree exactly");
+    True(!verbatimBdRe.InvertMapping && !cliVerbatimBdRe.InvertMapping, "Verbatim BD-RE 43614 normal polarity");
 }
 
 static void TestDiscPresetJson()
@@ -444,9 +661,9 @@ static void TestDiscPresetJson()
             "user preset JSON keeps the fixed speed and channel-bit fields");
 
         DiscPresetJsonDocument merged = DiscPresetJsonStore.Merge(builtIn, created);
-        Equal(5, merged.CdPresets.Count, "merged CD preset count");
-        Equal(9, merged.DvdPresets.Count, "merged DVD preset count");
-        Equal(6, merged.BluRayPresets!.Count, "merged Blu-ray preset count");
+        Equal(6, merged.CdPresets.Count, "merged CD preset count");
+        Equal(12, merged.DvdPresets.Count, "merged DVD preset count");
+        Equal(7, merged.BluRayPresets!.Count, "merged Blu-ray preset count");
         DvdDiscPresetDefinition verbatim = merged.DvdPresets.Single(
             value => value.Id == "verbatim-dvd-r-azo-43533");
         Equal(2_297_888U, verbatim.TotalSectors, "merged Verbatim DVD sectors");
@@ -612,7 +829,7 @@ static void TestDiscPresetJson()
             interim.DvdPresets[0].ChannelBitLengthNm,
             "interim schema without the field falls back to the DVD standard");
         Equal(
-            5,
+            builtIn.BluRayPresets!.Count,
             DiscPresetJsonStore.Merge(builtIn, interim).BluRayPresets!.Count,
             "pre-BD schema still receives the built-in Blu-ray catalog");
 
@@ -951,52 +1168,26 @@ static void TestCdRawDaoCallOrder()
         fallbackSpeedSession.LastRequestedWriteSpeed,
         "CD Raw DAO uses conservative fallback when no speed descriptor is available");
 
-    RecordingCdRawSession boundedOverburnSession = new()
+    foreach (int excess in new[] { 1, 3, 4 })
     {
-        LastLeadoutSector = 1,
-    };
-    using RecordingCdRawImageSession boundedOverburnImage = new(
-        boundedOverburnSession.Calls)
-    {
-        ImageStartOfLeadout = 4,
-    };
-    WindowsImapiBurner.BurnCdAudio(
-        boundedOverburnSession,
-        boundedOverburnImage,
-        content,
-        request,
-        CancellationToken.None);
-    True(
-        boundedOverburnSession.Calls.Contains(nameof(ICdRawSession.WriteMedia)),
-        "CD Raw DAO permits the bounded overburn case");
-
-    RecordingCdRawSession excessiveOverburnSession = new()
-    {
-        LastLeadoutSector = 1,
-    };
-    using RecordingCdRawImageSession excessiveOverburnImage = new(
-        excessiveOverburnSession.Calls)
-    {
-        ImageStartOfLeadout = 5,
-    };
-    try
-    {
-        WindowsImapiBurner.BurnCdAudio(
-            excessiveOverburnSession,
-            excessiveOverburnImage,
-            content,
-            request,
-            CancellationToken.None);
-        throw new InvalidOperationException("CD overburn limit: expected InvalidOperationException.");
-    }
-    catch (InvalidOperationException exception)
-    {
-        True(
-            exception.Message.Contains("超出盘片边界 4 个扇区", StringComparison.Ordinal),
-            "CD DAO capacity error reports exact lead-out excess");
-        True(
-            !excessiveOverburnSession.Calls.Contains(nameof(ICdRawSession.WriteMedia)),
-            "CD Raw DAO rejects overburn beyond its bounded allowance");
+        RecordingCdRawSession overburnSession = new() { LastLeadoutSector = 1 };
+        using RecordingCdRawImageSession overburnImage = new(overburnSession.Calls)
+        {
+            ImageStartOfLeadout = 1 + excess,
+        };
+        try
+        {
+            WindowsImapiBurner.BurnCdAudio(overburnSession, overburnImage, content, request, CancellationToken.None);
+            throw new InvalidOperationException("CD DAO boundary: expected InvalidOperationException.");
+        }
+        catch (InvalidOperationException exception)
+        {
+            True(exception.Message.Contains($"超出盘片边界 {excess} 个扇区", StringComparison.Ordinal),
+                "CD DAO capacity error reports exact lead-out excess");
+            True(!overburnSession.Calls.Contains(nameof(ICdRawSession.WriteMedia))
+                && overburnSession.Calls[^1] == nameof(ICdRawSession.ReleaseMedia),
+                "CD Raw DAO rejects any excess and releases the medium");
+        }
     }
 
     RecordingCdRawSession failingSession = new()
@@ -1106,8 +1297,7 @@ static void TestCdRawDaoSectorTypeSelection()
             session.Calls.Count(call => call == nameof(ICdRawSession.SupportedSectorTypes)),
             "CD DAO reads the supported sector types once");
         True(
-            diagnostics.Count == 1
-                && diagnostics[0] == WindowsImapiBurner.DescribeCdDaoSectorType(expected, reported),
+            diagnostics.Count(message => message == WindowsImapiBurner.DescribeCdDaoSectorType(expected, reported)) == 1,
             "CD DAO logs the chosen subchannel format once");
         True(session.Calls.Contains(nameof(ICdRawSession.WriteMedia)), "CD DAO writes with a usable sector type");
     }

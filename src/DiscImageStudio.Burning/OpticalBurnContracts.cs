@@ -27,6 +27,25 @@ public sealed record OpticalBurnDevice(
     string DisplayName,
     IReadOnlyList<string> VolumePaths);
 
+public enum BluRayRewritablePreparation
+{
+    Format,
+    Reformat,
+    Overwrite,
+}
+
+/// <summary>
+/// The medium's geometry extent and the current write limit are separate values.
+/// WritableSectors is a payload limit, not a replacement for geometry or filesystem free space.
+/// </summary>
+public sealed record OpticalMediaCapacity(long TotalSectors, long WritableSectors)
+{
+    /// <summary>Writing this medium requires a separate erase confirmation.</summary>
+    public bool RequiresErase { get; init; }
+
+    public BluRayRewritablePreparation? BluRayRewritablePreparation { get; init; }
+}
+
 public sealed record OpticalWriteSpeed(
     int SectorsPerSecond,
     bool RotationTypeIsPureCav)
@@ -76,6 +95,12 @@ public sealed record OpticalBurnProgress(
 /// as required by IMAPI_CD_SECTOR_AUDIO. ContentLength excludes any WAV header.
 /// CD data, DVD and Blu-ray producers supply complete 2048-byte logical data sectors.
 /// The recording backend adds physical encoding and error correction.
+/// OverwriteRewritableMedia lets a DVD data burn repurpose a formatted erasable disc.
+/// A DVD+RW never returns to IMAPI's blank state after its first format: erasing only
+/// replaces the contents, and IDiscFormat2Data reports IMAPI_FORMAT2_DATA_MEDIA_STATE_
+/// OVERWRITE_ONLY instead of BLANK. IMAPI refuses such a disc with
+/// E_IMAPI_DF2DATA_MEDIA_NOT_BLANK unless ForceOverwrite is enabled, so the request
+/// carries the user's explicit permission to erase and rewrite the whole disc.
 /// </summary>
 public sealed record OpticalBurnRequest(
     string DeviceId,
@@ -83,8 +108,26 @@ public sealed record OpticalBurnRequest(
     long ContentLength,
     Action<Stream, CancellationToken> ProduceContent,
     OpticalWriteSpeed? WriteSpeed = null,
-    OpticalBurnBufferOptions? BufferOptions = null)
+    OpticalBurnBufferOptions? BufferOptions = null,
+    bool OverwriteRewritableMedia = false)
 {
+    public bool EjectOnSuccess { get; init; }
+
+    // Invoked on the burn worker under the media lock, before erasing a used CD-RW.
+    public Func<bool>? ConfirmCdRwErase { get; init; }
+
+    // Invoked on the burn worker immediately before modifying a nonblank rewritable DVD.
+    public Func<string, bool>? ConfirmDvdDataLoss { get; init; }
+
+    // Expected operation from preflight, checked again under the media lock.
+    public BluRayRewritablePreparation? BluRayRewritablePreparation { get; init; }
+
+    // Invoked on the burn worker under the media lock, before formatting or overwriting.
+    public Func<BluRayRewritablePreparation, bool>? ConfirmBluRayRewritable { get; init; }
+
+    // Arguments are the output stream, PSN of LBA 0, verified contiguous sector count, and cancellation token.
+    public Action<Stream, uint, uint, CancellationToken>? ProduceMappedBluRayContent { get; init; }
+
     public OpticalBurnBufferOptions EffectiveBufferOptions => BufferOptions
         ?? (MediaKind == OpticalBurnMediaKind.BluRayData
             ? OpticalBurnBufferOptions.BluRayDefault : OpticalBurnBufferOptions.Default);
@@ -99,6 +142,13 @@ public sealed record OpticalBurnRequest(
             throw new ArgumentOutOfRangeException(
                 nameof(ContentLength),
                 $"Stream length must be a positive multiple of {sectorBytes} bytes.");
+        }
+
+        if (BluRayRewritablePreparation is not null
+            && (MediaKind != OpticalBurnMediaKind.BluRayData || ProduceMappedBluRayContent is null
+                || ConfirmBluRayRewritable is null))
+        {
+            throw new ArgumentException("BD-RE requires a confirmed preparation and a mapped Blu-ray content producer.");
         }
 
         WriteSpeed?.Validate();
@@ -121,6 +171,12 @@ public interface IOpticalDiscBurner
     /// <summary>Read the loaded medium's total sector count without preparing it for writing.</summary>
     Task<long> GetMediaSectorCountAsync(string deviceId, OpticalBurnMediaKind mediaKind,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Read geometry and writable payload capacity without preparing or formatting media.
+    /// A total-only implementation cannot safely infer the writable payload limit.</summary>
+    Task<OpticalMediaCapacity> GetMediaCapacityAsync(string deviceId, OpticalBurnMediaKind mediaKind,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This recorder does not expose writable media capacity.");
 
     Task<IReadOnlyList<OpticalWriteSpeed>> GetSupportedWriteSpeedsAsync(
         string deviceId,

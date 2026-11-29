@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       release_tag:
-        description: Upload the tested CLI archives for this release
+        description: Upload the tested desktop and CLI packages for this release
         required: false
         type: string
 
@@ -75,11 +75,22 @@ jobs:
           retention-days: 14
 
   windows:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, rid: win-x64 }
+          - { runner: windows-11-arm, rid: win-arm64 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "1"
+      RID: ${{ matrix.rid }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
 
     steps:
       - uses: actions/checkout@v4
@@ -97,20 +108,39 @@ jobs:
       - name: Validate release tooling
         run: ./tests/Test-ReleaseTooling.ps1
 
+      - name: Validate Windows package architecture and CET checks
+        run: ./tests/Test-WindowsRelease.ps1
+
       - name: Build
         run: dotnet build DiscImageStudio.slnx --configuration Release --no-restore
 
       - name: Test module architecture
-        run: dotnet run --project tests/DiscImageStudio.ArchitectureTests --configuration Release --no-build
+        run: dotnet run --project tests/DiscImageStudio.ArchitectureTests --configuration Release --no-build -- --skip-calibration-boundary
 
-      - name: Test original DVD engine
-        run: dotnet run --project src/DvdImageSolver --configuration Release --no-build -- selftest
+      - name: Smoke-test DVD engine and desktop module
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'dvd-smoke'
+          New-Item -ItemType Directory -Path $directory | Out-Null
+          $payload = Join-Path $directory 'payload.bin'
+          $engineOutput = Join-Path $directory 'engine.bin'
+          $desktopOutput = Join-Path $directory 'desktop.bin'
+          [IO.File]::WriteAllBytes($payload, [byte[]]::new(32768))
 
-      - name: Test DVD through module catalog
-        run: dotnet run --project src/DiscImageStudio.App --configuration Release --no-build -- selftest
+          dotnet run --project src/DvdImageSolver --configuration Release --no-build -- encode --input $payload --output $engineOutput
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone DVD encoding failed.' }
+          dotnet run --project src/DiscImageStudio.App --configuration Release --no-build -- encode --input $payload --output $desktopOutput
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop DVD encoding failed.' }
+
+          # One ECC block is 16 sectors of 38,688 channel bits, packed into bytes.
+          if ((Get-Item -LiteralPath $engineOutput).Length -ne 77376 -or
+              (Get-Item -LiteralPath $desktopOutput).Length -ne 77376) {
+            throw 'DVD encoding did not produce a complete packed ECC block.'
+          }
+          if ((Get-FileHash -LiteralPath $engineOutput).Hash -ne (Get-FileHash -LiteralPath $desktopOutput).Hash) {
+            throw 'The standalone and desktop DVD commands produced different output.'
+          }
 
       - name: Smoke-test CD module
-        shell: powershell
         run: |
           New-Item -ItemType Directory -Path artifacts\ci -Force | Out-Null
           dotnet run --project src/DiscImageStudio.App --configuration Release --no-build -- cd-generate --input src/DiscImageStudio.App/Assets/DiscImageStudio-256.png --output artifacts/ci/cd-smoke.raw --r0 24.5 --r1 24.6 --sectors 2 --velocity 1100 --theta0 0 --outer 57.5 --interleave true
@@ -122,9 +152,55 @@ jobs:
       - name: Render GUI screenshot
         run: dotnet run --project src/DiscImageStudio.App --configuration Release --no-build -- ui-snapshot --output artifacts/store/home-screen.png
 
+      - name: Build and test the standalone desktop package on its native architecture
+        run: |
+          $parameters = @{ RuntimeIdentifier = $env:RID }
+          if ($env:RELEASE_TAG) { $parameters.Tag = $env:RELEASE_TAG }
+          ./packaging/Build-Release.ps1 @parameters
+
       - uses: actions/upload-artifact@v4
         with:
-          name: validation-artifacts
+          name: windows-${{ inputs.release_tag || 'ci' }}-${{ matrix.rid }}
+          path: |
+            artifacts/release/*/${{ matrix.rid }}/*.exe
+            artifacts/release/*/${{ matrix.rid }}/*.exe.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-artifacts-${{ matrix.rid }}
           path: |
             artifacts/ci/cd-smoke.raw
             artifacts/store/home-screen.png
+
+  windows-calibration-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build architecture tests
+        run: dotnet build tests/DiscImageStudio.ArchitectureTests/DiscImageStudio.ArchitectureTests.csproj --configuration Release
+
+      - name: Test calibration boundary fitting
+        run: dotnet run --project tests/DiscImageStudio.ArchitectureTests --configuration Release --no-build -- --test-calibration-boundary
